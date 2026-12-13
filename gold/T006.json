@@ -1,0 +1,259 @@
+{
+ "task": "T006",
+ "author": "reference",
+ "steps": [
+  {
+   "thought": "Fails about every other CI run, never locally, CI randomizes test order. Order-dependent failures usually mean shared state, but timing is also possible. Look at what exactly fails in the CI output.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Timing: the cache TTL expires or not depending on how fast CI runs",
+     "status": "open"
+    },
+    {
+     "id": "H2",
+     "claim": "State shared between tests: an earlier test warms a cache that test_quote_uses_cache assumes is empty",
+     "status": "open"
+    }
+   ],
+   "evidence": [],
+   "tool": "grep",
+   "args": {
+    "pattern": "FAILED|passed|seed",
+    "path": "logs/app.log"
+   }
+  },
+  {
+   "thought": "Always the same test, always 2 hits instead of 1, under different random seeds; the passing runs pass everything. Read one full failure.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Timing: the cache TTL expires or not depending on how fast CI runs",
+     "status": "open"
+    },
+    {
+     "id": "H2",
+     "claim": "State shared between tests: an earlier test warms a cache that test_quote_uses_cache assumes is empty",
+     "status": "open"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "logs/app.log",
+     "line": 27,
+     "quote": "FAILED tests/test_quotes_and_jobs.py::test_quote_uses_cache - assert 2 == 1"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 57,
+     "quote": "FAILED tests/test_quotes_and_jobs.py::test_quote_uses_cache - assert 2 == 1"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 11,
+     "quote": "Using --randomly-seed=88412"
+    }
+   ],
+   "tool": "read_file",
+   "args": {
+    "path": "logs/app.log",
+    "start": 9,
+    "end": 29
+   }
+  },
+  {
+   "thought": "The test builds a fresh QuoteService, quotes SKU-MOUSE x2 twice, and gets 2 hits: so the first quote was already a hit. A fresh cache should miss first. Timing cannot cause an extra hit (an expiry would cause fewer hits, not more). Look at the cache.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Timing: the cache TTL expires or not depending on how fast CI runs",
+     "status": "open"
+    },
+    {
+     "id": "H2",
+     "claim": "State shared between tests: an earlier test warms a cache that test_quote_uses_cache assumes is empty",
+     "status": "open"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "logs/app.log",
+     "line": 22,
+     "quote": "E       assert 2 == 1"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 18,
+     "quote": "svc = QuoteService(catalog)"
+    }
+   ],
+   "tool": "read_file",
+   "args": {
+    "path": "orderdesk/quotes.py",
+    "start": 11,
+    "end": 33
+   }
+  },
+  {
+   "thought": "_data = {} is declared on the class, so every LineCache in the process shares one dict, while hits and misses are per instance. Any earlier test that priced SKU-MOUSE x2 leaves the entry behind; random order decides whether that happens first. Check which test does.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Timing: the cache TTL expires or not depending on how fast CI runs",
+     "status": "ruled_out",
+     "because": "TTL expiry can only turn hits into misses; the failure is an extra hit on a brand-new cache"
+    },
+    {
+     "id": "H2",
+     "claim": "State shared between tests: an earlier test warms a cache that test_quote_uses_cache assumes is empty",
+     "status": "supported",
+     "because": "LineCache._data is a class attribute, so every instance shares one dict"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/quotes.py",
+     "line": 12,
+     "quote": "_data = {}"
+    },
+    {
+     "path": "orderdesk/quotes.py",
+     "line": 17,
+     "quote": "self.hits = 0"
+    }
+   ],
+   "tool": "grep",
+   "args": {
+    "pattern": "SKU-MOUSE\", 2\\)",
+    "path": "tests"
+   }
+  },
+  {
+   "thought": "test_quote_prices_cart quotes SKU-MOUSE x2 with its own QuoteService; when it runs first, the shared dict is warm. In production this is worse than a flaky test: two services with different catalogs would read each other's cached prices. The fix is a per-instance dict, not clearing caches in a fixture or pinning test order.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Timing: the cache TTL expires or not depending on how fast CI runs",
+     "status": "ruled_out",
+     "because": "TTL expiry can only turn hits into misses; the failure is an extra hit on a brand-new cache"
+    },
+    {
+     "id": "H2",
+     "claim": "State shared between tests: an earlier test warms a cache that test_quote_uses_cache assumes is empty",
+     "status": "supported",
+     "because": "LineCache._data is a class attribute, so every instance shares one dict"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "tests/test_quotes_and_jobs.py",
+     "line": 21,
+     "quote": "q = QuoteService(catalog).quote([OrderLine(\"SKU-MOUSE\", 2), OrderLine(\"SKU-USB-C\", 12)])"
+    }
+   ],
+   "tool": "edit_file",
+   "args": {
+    "path": "orderdesk/quotes.py",
+    "old": "class LineCache:\n    _data = {}\n\n    def __init__(self, ttl=30.0, clock=time.monotonic):\n        self.ttl = ttl",
+    "new": "class LineCache:\n    def __init__(self, ttl=30.0, clock=time.monotonic):\n        self._data = {}\n        self.ttl = ttl"
+   }
+  },
+  {
+   "thought": "Regression test that does not depend on order: two caches must not see each other's entries. Read the cache tests to place it.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Timing: the cache TTL expires or not depending on how fast CI runs",
+     "status": "ruled_out",
+     "because": "TTL expiry can only turn hits into misses; the failure is an extra hit on a brand-new cache"
+    },
+    {
+     "id": "H2",
+     "claim": "State shared between tests: an earlier test warms a cache that test_quote_uses_cache assumes is empty",
+     "status": "supported",
+     "because": "LineCache._data is a class attribute, so every instance shares one dict"
+    }
+   ],
+   "evidence": [],
+   "tool": "read_file",
+   "args": {
+    "path": "tests/test_quotes_and_jobs.py",
+    "start": 25,
+    "end": 31
+   }
+  },
+  {
+   "thought": "Add the test after test_cache_expires.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Timing: the cache TTL expires or not depending on how fast CI runs",
+     "status": "ruled_out",
+     "because": "TTL expiry can only turn hits into misses; the failure is an extra hit on a brand-new cache"
+    },
+    {
+     "id": "H2",
+     "claim": "State shared between tests: an earlier test warms a cache that test_quote_uses_cache assumes is empty",
+     "status": "supported",
+     "because": "LineCache._data is a class attribute, so every instance shares one dict"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "tests/test_quotes_and_jobs.py",
+     "line": 30,
+     "quote": "assert c.get(\"k\") is None"
+    }
+   ],
+   "tool": "edit_file",
+   "args": {
+    "path": "tests/test_quotes_and_jobs.py",
+    "old": "    now[0] = 11\n    assert c.get(\"k\") is None\n",
+    "new": "    now[0] = 11\n    assert c.get(\"k\") is None\n\n\ndef test_caches_do_not_share_entries():\n    a, b = LineCache(), LineCache()\n    a.put(\"k\", 1)\n    assert b.get(\"k\") is None\n"
+   }
+  },
+  {
+   "thought": "Verify. The visible suite runs in file order here, so the new test is what covers the cross-test case.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Timing: the cache TTL expires or not depending on how fast CI runs",
+     "status": "ruled_out",
+     "because": "TTL expiry can only turn hits into misses; the failure is an extra hit on a brand-new cache"
+    },
+    {
+     "id": "H2",
+     "claim": "State shared between tests: an earlier test warms a cache that test_quote_uses_cache assumes is empty",
+     "status": "supported",
+     "because": "LineCache._data is a class attribute, so every instance shares one dict"
+    }
+   ],
+   "evidence": [],
+   "tool": "run_tests",
+   "args": {}
+  },
+  {
+   "thought": "All tests pass.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Timing: the cache TTL expires or not depending on how fast CI runs",
+     "status": "ruled_out",
+     "because": "TTL expiry can only turn hits into misses; the failure is an extra hit on a brand-new cache"
+    },
+    {
+     "id": "H2",
+     "claim": "State shared between tests: an earlier test warms a cache that test_quote_uses_cache assumes is empty",
+     "status": "supported",
+     "because": "LineCache._data is a class attribute, so every instance shares one dict"
+    }
+   ],
+   "evidence": [],
+   "tool": "finish",
+   "args": {
+    "root_cause": "LineCache._data is a class attribute, so every LineCache instance shares one dict. With random test order, test_quote_prices_cart sometimes runs first and leaves (SKU-MOUSE, 2) in the shared cache, so test_quote_uses_cache gets an extra hit (2 == 1). In production, services with different catalogs would share cached prices. Not a timing/TTL issue.",
+    "summary": "Create _data per instance in __init__; added a test that two caches do not share entries."
+   }
+  }
+ ]
+}

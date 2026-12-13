@@ -1,0 +1,241 @@
+{
+ "task": "T007",
+ "author": "reference",
+ "steps": [
+  {
+   "thought": "Some refund webhooks get 401 on every retry while others succeed. Infra reported clock drift, which would fail the timestamp check. The log's rejection reason will say which check fails.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Clock drift pushes some webhook timestamps outside the replay tolerance",
+     "status": "open"
+    },
+    {
+     "id": "H2",
+     "claim": "The signature is computed over different bytes than the provider signed, for some payloads",
+     "status": "open"
+    }
+   ],
+   "evidence": [],
+   "tool": "grep",
+   "args": {
+    "pattern": "webhook rejected|ntp",
+    "path": "logs/app.log"
+   }
+  },
+  {
+   "thought": "Every rejection reason is 'bad signature', never a timestamp failure, and the NTP offsets are about 3 seconds. Each failing event keeps the same body length across its retries, so specific events fail deterministically. Confirm that other events succeed at the same time.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Clock drift pushes some webhook timestamps outside the replay tolerance",
+     "status": "ruled_out",
+     "because": "every rejection says 'bad signature', never 'timestamp outside tolerance', and the clock offsets are 2.8-3.1s against a 300s tolerance"
+    },
+    {
+     "id": "H2",
+     "claim": "The signature is computed over different bytes than the provider signed, for some payloads",
+     "status": "open"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "logs/app.log",
+     "line": 1371,
+     "quote": "webhook rejected reason=bad signature length=156"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 1370,
+     "quote": "ntp: system clock offset 2.8s from pool"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 1373,
+     "quote": "webhook rejected reason=bad signature length=156"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 1464,
+     "quote": "ntp: system clock offset 3.1s from pool"
+    }
+   ],
+   "tool": "grep",
+   "args": {
+    "pattern": "webhook delivery",
+    "path": "logs/app.log"
+   }
+  },
+  {
+   "thought": "evt_9000 fails all three attempts while evt_9002 succeeds minutes later: the same secret and clock work for some events and never for others. That points at the bytes being verified. Read the handler.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Clock drift pushes some webhook timestamps outside the replay tolerance",
+     "status": "ruled_out",
+     "because": "every rejection says 'bad signature', never 'timestamp outside tolerance', and the clock offsets are 2.8-3.1s against a 300s tolerance"
+    },
+    {
+     "id": "H2",
+     "claim": "The signature is computed over different bytes than the provider signed, for some payloads",
+     "status": "open"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "logs/app.log",
+     "line": 1376,
+     "quote": "webhook delivery event=evt_9000 attempt=3 status=401"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 1387,
+     "quote": "webhook delivery event=evt_9002 attempt=1 status=200"
+    }
+   ],
+   "tool": "read_file",
+   "args": {
+    "path": "orderdesk/webhooks.py",
+    "start": 1,
+    "end": 54
+   }
+  },
+  {
+   "thought": "The docstring says the provider signs the raw request body. handle() parses the body and verifies over json.dumps(event), a re-serialisation. Whenever the provider's bytes differ from Python's default formatting (non-ASCII characters, which json.dumps escapes, or different spacing), the HMAC cannot match, on every retry. That fits a fixed subset of events failing. Fix: verify over raw_body first, then parse. The timestamp check stays, so replay protection is unchanged.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Clock drift pushes some webhook timestamps outside the replay tolerance",
+     "status": "ruled_out",
+     "because": "every rejection says 'bad signature', never 'timestamp outside tolerance', and the clock offsets are 2.8-3.1s against a 300s tolerance"
+    },
+    {
+     "id": "H2",
+     "claim": "The signature is computed over different bytes than the provider signed, for some payloads",
+     "status": "supported",
+     "because": "handle() verifies the HMAC over json.dumps(json.loads(raw_body)) instead of the raw body the provider signed"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/webhooks.py",
+     "line": 5,
+     "quote": "Provider-Signature: hex HMAC-SHA256 of  b\"<timestamp>.\" + <raw request body>  with the webhook secret"
+    },
+    {
+     "path": "orderdesk/webhooks.py",
+     "line": 46,
+     "quote": "body = json.dumps(event).encode()      # normalise formatting before verifying"
+    },
+    {
+     "path": "orderdesk/webhooks.py",
+     "line": 28,
+     "quote": "if abs(now - int(timestamp)) > TOLERANCE:"
+    }
+   ],
+   "tool": "edit_file",
+   "args": {
+    "path": "orderdesk/webhooks.py",
+    "old": "            event = json.loads(raw_body)\n            body = json.dumps(event).encode()      # normalise formatting before verifying\n            verify(self.secret, body, headers.get(\"Provider-Timestamp\", \"0\"),\n                   headers.get(\"Provider-Signature\", \"\"), self.clock())",
+    "new": "            verify(self.secret, raw_body, headers.get(\"Provider-Timestamp\", \"0\"),\n                   headers.get(\"Provider-Signature\", \"\"), self.clock())\n            event = json.loads(raw_body)"
+   }
+  },
+  {
+   "thought": "The visible test signs json.dumps output, the one format that survives re-serialisation, which is why it passed. Read it to add cases with the bytes a real provider sends.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Clock drift pushes some webhook timestamps outside the replay tolerance",
+     "status": "ruled_out",
+     "because": "every rejection says 'bad signature', never 'timestamp outside tolerance', and the clock offsets are 2.8-3.1s against a 300s tolerance"
+    },
+    {
+     "id": "H2",
+     "claim": "The signature is computed over different bytes than the provider signed, for some payloads",
+     "status": "supported",
+     "because": "handle() verifies the HMAC over json.dumps(json.loads(raw_body)) instead of the raw body the provider signed"
+    }
+   ],
+   "evidence": [],
+   "tool": "read_file",
+   "args": {
+    "path": "tests/test_quotes_and_jobs.py",
+    "start": 60,
+    "end": 67
+   }
+  },
+  {
+   "thought": "Regression test: a body with non-ASCII characters and compact separators, signed over its raw bytes, must be accepted; a tampered body must still be rejected.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Clock drift pushes some webhook timestamps outside the replay tolerance",
+     "status": "ruled_out",
+     "because": "every rejection says 'bad signature', never 'timestamp outside tolerance', and the clock offsets are 2.8-3.1s against a 300s tolerance"
+    },
+    {
+     "id": "H2",
+     "claim": "The signature is computed over different bytes than the provider signed, for some payloads",
+     "status": "supported",
+     "because": "handle() verifies the HMAC over json.dumps(json.loads(raw_body)) instead of the raw body the provider signed"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "tests/test_quotes_and_jobs.py",
+     "line": 66,
+     "quote": "assert h.handle(body, {\"Provider-Timestamp\": \"1000\", \"Provider-Signature\": sign(\"whsec\", \"1000\", body)}) == 200"
+    }
+   ],
+   "tool": "edit_file",
+   "args": {
+    "path": "tests/test_quotes_and_jobs.py",
+    "old": "    assert h.handle(body, {\"Provider-Timestamp\": \"1000\", \"Provider-Signature\": \"0\" * 64}) == 401\n",
+    "new": "    assert h.handle(body, {\"Provider-Timestamp\": \"1000\", \"Provider-Signature\": \"0\" * 64}) == 401\n\n\ndef test_webhook_verifies_raw_bytes(tmp_path):\n    import json\n    from orderdesk.webhooks import WebhookHandler, sign\n    from orderdesk.storage import OrderStore\n    h = WebhookHandler(\"whsec\", OrderStore(str(tmp_path / \"o.json\")), clock=lambda: 1000)\n    body = json.dumps({\"id\": \"evt_2\", \"type\": \"charge.dispute\", \"data\": {\"name\": \"Zo\u00eb\"}},\n                      ensure_ascii=False, separators=(\",\", \":\")).encode()\n    assert h.handle(body, {\"Provider-Timestamp\": \"1000\", \"Provider-Signature\": sign(\"whsec\", \"1000\", body)}) == 200\n    tampered = body.replace(b\"evt_2\", b\"evt_3\")\n    assert h.handle(tampered, {\"Provider-Timestamp\": \"1000\", \"Provider-Signature\": sign(\"whsec\", \"1000\", body)}) == 401\n"
+   }
+  },
+  {
+   "thought": "Verify.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Clock drift pushes some webhook timestamps outside the replay tolerance",
+     "status": "ruled_out",
+     "because": "every rejection says 'bad signature', never 'timestamp outside tolerance', and the clock offsets are 2.8-3.1s against a 300s tolerance"
+    },
+    {
+     "id": "H2",
+     "claim": "The signature is computed over different bytes than the provider signed, for some payloads",
+     "status": "supported",
+     "because": "handle() verifies the HMAC over json.dumps(json.loads(raw_body)) instead of the raw body the provider signed"
+    }
+   ],
+   "evidence": [],
+   "tool": "run_tests",
+   "args": {}
+  },
+  {
+   "thought": "All tests pass.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Clock drift pushes some webhook timestamps outside the replay tolerance",
+     "status": "ruled_out",
+     "because": "every rejection says 'bad signature', never 'timestamp outside tolerance', and the clock offsets are 2.8-3.1s against a 300s tolerance"
+    },
+    {
+     "id": "H2",
+     "claim": "The signature is computed over different bytes than the provider signed, for some payloads",
+     "status": "supported",
+     "because": "handle() verifies the HMAC over json.dumps(json.loads(raw_body)) instead of the raw body the provider signed"
+    }
+   ],
+   "evidence": [],
+   "tool": "finish",
+   "args": {
+    "root_cause": "WebhookHandler.handle parses the body and verifies the HMAC over json.dumps(event) instead of the raw request body that the provider signed. For events whose raw bytes differ from Python's default re-serialisation (non-ASCII names are escaped by json.dumps, spacing differs), the signature never matches, so they get 401 on every retry. The clock drift is ~3s against a 300s tolerance and every rejection is 'bad signature', so drift is not the cause.",
+    "summary": "Verify the signature over the raw body, then parse; replay protection unchanged. Added a test with non-ASCII, compact JSON and a tampered body. The rejected refund events need to be replayed from the provider dashboard."
+   }
+  }
+ ]
+}

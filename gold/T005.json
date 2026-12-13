@@ -1,0 +1,279 @@
+{
+ "task": "T005",
+ "author": "reference",
+ "steps": [
+  {
+   "thought": "The symptom is financial, not an error: our records say every order is paid, the provider's live settlement shows almost nothing. So charges are succeeding somewhere other than the live account. The ticket ties the start to yesterday's release, so the first thing to find is the deploy in the log and what changed around it.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "After the deploy, charges go to a different (non-live) provider account or endpoint",
+     "status": "open"
+    },
+    {
+     "id": "H2",
+     "claim": "The email delivery alerts mentioned in the ticket are related to the missing payments",
+     "status": "open"
+    }
+   ],
+   "evidence": [],
+   "tool": "grep",
+   "args": {
+    "pattern": "deploy",
+    "path": "logs/app.log"
+   }
+  },
+  {
+   "thought": "The deploy is at line 1011 and moved configuration to environment variables. I want the charge lines just before and after it to see whether anything about the charges changed.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "After the deploy, charges go to a different (non-live) provider account or endpoint",
+     "status": "open"
+    },
+    {
+     "id": "H2",
+     "claim": "The email delivery alerts mentioned in the ticket are related to the missing payments",
+     "status": "open"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "logs/app.log",
+     "line": 1011,
+     "quote": "deploy v2.14.0 started: config moved to environment variables (12-factor); repo config.json shipped in image"
+    }
+   ],
+   "tool": "read_file",
+   "args": {
+    "path": "logs/app.log",
+    "start": 1005,
+    "end": 1026
+   }
+  },
+  {
+   "thought": "Before the deploy charge ids are ch_live_1090; the first charge after it is ch_test_1001, and the counter restarted at 1001. That is a different provider account: test mode. The timeout did change from config to 3.0s, so some environment settings are being read. Now the email alerts: if they only started after the deploy they could be connected; if they predate it they are a separate problem.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "After the deploy, charges go to the provider's test (sandbox) account instead of live",
+     "status": "supported",
+     "because": "charge ids switch from ch_live_ to ch_test_ at the first order after the deploy"
+    },
+    {
+     "id": "H2",
+     "claim": "The email delivery alerts mentioned in the ticket are related to the missing payments",
+     "status": "open"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "logs/app.log",
+     "line": 1008,
+     "quote": "charge_id=ch_live_1090"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 1024,
+     "quote": "charge_id=ch_test_1001"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 1013,
+     "quote": "payments client ready timeout=3.0s"
+    }
+   ],
+   "tool": "grep",
+   "args": {
+    "pattern": "smtp relay timeout",
+    "path": "logs/app.log"
+   }
+  },
+  {
+   "thought": "SMTP timeouts start at line 60, six minutes before the deploy, while charges were still live, and they concern receipt emails, not payments. They do not explain where the money goes. The deploy logged which environment variables ops set, including ORDERDESK_PAYMENTS_URL. Next: how the service reads payment settings.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "After the deploy, charges go to the provider's test (sandbox) account instead of live",
+     "status": "supported",
+     "because": "charge ids switch from ch_live_ to ch_test_ at the first order after the deploy"
+    },
+    {
+     "id": "H2",
+     "claim": "The email delivery alerts mentioned in the ticket are related to the missing payments",
+     "status": "ruled_out",
+     "because": "smtp timeouts began at line 60, before the deploy, while charges were still live; they affect receipts, not charges"
+    },
+    {
+     "id": "H3",
+     "claim": "The payment URL from the environment is not being applied, so the sandbox URL in the shipped config.json is used",
+     "status": "open"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "logs/app.log",
+     "line": 60,
+     "quote": "error=smtp relay timeout after 10s"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 1012,
+     "quote": "ORDERDESK_PAYMENTS_URL"
+    }
+   ],
+   "tool": "read_file",
+   "args": {
+    "path": "orderdesk/settings.py"
+   }
+  },
+  {
+   "thought": "The docstring says variables are named ORDERDESK_PAYMENTS_<FIELD>, and api_key, timeout and max_retries follow it, but url maps to ORDERDESK_PAYMENT_URL, without the S. Ops set ORDERDESK_PAYMENTS_URL, so the url override is silently skipped and the config.json value wins. That also explains why the timeout override worked and made the environment look healthy. Before the deploy production used its own config file, so the typo never mattered. Let me confirm nothing else in the code or tests uses the misspelled name.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "After the deploy, charges go to the provider's test (sandbox) account instead of live",
+     "status": "supported",
+     "because": "charge ids switch from ch_live_ to ch_test_ at the first order after the deploy"
+    },
+    {
+     "id": "H2",
+     "claim": "The email delivery alerts mentioned in the ticket are related to the missing payments",
+     "status": "ruled_out",
+     "because": "smtp timeouts began at line 60, before the deploy, while charges were still live; they affect receipts, not charges"
+    },
+    {
+     "id": "H3",
+     "claim": "The payment URL from the environment is not being applied, so the sandbox URL in the shipped config.json is used",
+     "status": "supported",
+     "because": "_ENV maps url to ORDERDESK_PAYMENT_URL, but the documented rule and the deploy use ORDERDESK_PAYMENTS_URL"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/settings.py",
+     "line": 2,
+     "quote": "overridden by environment variables named ORDERDESK_PAYMENTS_<FIELD>"
+    },
+    {
+     "path": "orderdesk/settings.py",
+     "line": 18,
+     "quote": "\"url\": \"ORDERDESK_PAYMENT_URL\","
+    },
+    {
+     "path": "orderdesk/settings.py",
+     "line": 20,
+     "quote": "\"timeout\": \"ORDERDESK_PAYMENTS_TIMEOUT\","
+    }
+   ],
+   "tool": "grep",
+   "args": {
+    "pattern": "ORDERDESK_PAYMENT_URL",
+    "path": "."
+   }
+  },
+  {
+   "thought": "Only settings.py uses the misspelled name. The fix is the variable name, not config.json (that would put production values into the dev file) and not the precedence order, which is already environment over file over defaults.",
+   "hypotheses": [
+    {
+     "id": "H3",
+     "claim": "The payment URL from the environment is not being applied, so the sandbox URL in the shipped config.json is used",
+     "status": "supported",
+     "because": "_ENV maps url to ORDERDESK_PAYMENT_URL; only settings.py uses that name"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/settings.py",
+     "line": 18,
+     "quote": "ORDERDESK_PAYMENT_URL"
+    }
+   ],
+   "tool": "edit_file",
+   "args": {
+    "path": "orderdesk/settings.py",
+    "old": "\"url\": \"ORDERDESK_PAYMENT_URL\",",
+    "new": "\"url\": \"ORDERDESK_PAYMENTS_URL\","
+   }
+  },
+  {
+   "thought": "Before adding a regression test, look at the existing settings tests to see why the typo was not caught.",
+   "hypotheses": [
+    {
+     "id": "H3",
+     "claim": "The payment URL from the environment is not being applied, so the sandbox URL in the shipped config.json is used",
+     "status": "supported",
+     "because": "fixed the variable name"
+    }
+   ],
+   "evidence": [],
+   "tool": "read_file",
+   "args": {
+    "path": "tests/test_payments.py",
+    "start": 53,
+    "end": 62
+   }
+  },
+  {
+   "thought": "The existing env test only covers timeout and max_retries, which is why the typo passed review. Add a regression test where the file and the environment disagree on every field, so any future misspelled name fails.",
+   "hypotheses": [
+    {
+     "id": "H3",
+     "claim": "The payment URL from the environment is not being applied, so the sandbox URL in the shipped config.json is used",
+     "status": "supported",
+     "because": "fixed the variable name"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "tests/test_payments.py",
+     "line": 61,
+     "quote": "env={\"ORDERDESK_PAYMENTS_TIMEOUT\": \"7\", \"ORDERDESK_PAYMENTS_MAX_RETRIES\": \"5\"}"
+    }
+   ],
+   "tool": "edit_file",
+   "args": {
+    "path": "tests/test_payments.py",
+    "old": "    assert (s.timeout, s.max_retries) == (7.0, 5)\n",
+    "new": "    assert (s.timeout, s.max_retries) == (7.0, 5)\n\n\ndef test_env_overrides_every_field_from_file(tmp_path):\n    cfg = tmp_path / \"config.json\"\n    cfg.write_text('{\"payments\": {\"url\": \"http://sandbox\", \"api_key\": \"file\", \"timeout\": 5, \"max_retries\": 1}}')\n    env = {\"ORDERDESK_PAYMENTS_URL\": \"http://live\", \"ORDERDESK_PAYMENTS_API_KEY\": \"env\",\n           \"ORDERDESK_PAYMENTS_TIMEOUT\": \"7\", \"ORDERDESK_PAYMENTS_MAX_RETRIES\": \"5\"}\n    s = load_payment_settings(str(cfg), env=env)\n    assert (s.url, s.api_key, s.timeout, s.max_retries) == (\"http://live\", \"env\", 7.0, 5)\n"
+   }
+  },
+  {
+   "thought": "Run the visible suite, including the new test, to verify the fix and that nothing else changed.",
+   "hypotheses": [
+    {
+     "id": "H3",
+     "claim": "The payment URL from the environment is not being applied",
+     "status": "supported",
+     "because": "fixed; regression test added"
+    }
+   ],
+   "evidence": [],
+   "tool": "run_tests",
+   "args": {}
+  },
+  {
+   "thought": "All visible tests pass, including the new one. Done.",
+   "hypotheses": [
+    {
+     "id": "H2",
+     "claim": "The email delivery alerts mentioned in the ticket are related to the missing payments",
+     "status": "ruled_out",
+     "because": "they predate the deploy"
+    },
+    {
+     "id": "H3",
+     "claim": "The payment URL from the environment is not being applied",
+     "status": "supported",
+     "because": "fixed; regression test added"
+    }
+   ],
+   "evidence": [],
+   "tool": "finish",
+   "args": {
+    "root_cause": "settings.py maps the url field to ORDERDESK_PAYMENT_URL (missing S), but ops set ORDERDESK_PAYMENTS_URL as the documented naming rule says. After v2.14.0 moved config to environment variables, the URL override was ignored and the sandbox URL from the shipped config.json was used, so charges after the deploy went to the test account (ch_test_ ids). The other overrides worked, which hid it. The SMTP alerts predate the deploy and are unrelated.",
+    "summary": "Corrected the variable name in _ENV and added a test where file and environment disagree on every field."
+   }
+  }
+ ]
+}

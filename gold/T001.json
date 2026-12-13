@@ -1,0 +1,226 @@
+{
+ "task": "T001",
+ "author": "reference",
+ "steps": [
+  {
+   "thought": "A customer bought exactly 10 and got no discount; 12 and 15 did. A difference only at the boundary points to a comparison, but first confirm from the log that the order really was 10 units of the discounted product.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The 10-unit order did not reach the pricing code as 10 units (wrong quantity or SKU recorded)",
+     "status": "open"
+    },
+    {
+     "id": "H2",
+     "claim": "The bulk discount condition excludes exactly the threshold quantity",
+     "status": "open"
+    }
+   ],
+   "evidence": [],
+   "tool": "grep",
+   "args": {
+    "pattern": "receipt .*qty=1[0-9] ",
+    "path": "logs/app.log"
+   }
+  },
+  {
+   "thought": "Receipts show the pattern exactly: qty 10 subtotal 2490.00 (10 x 249.00, no discount), qty 12 subtotal 2838.60 (discounted). Two different customers buying 10 both missed it, so it is systematic. Find where the bulk discount is decided.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The 10-unit order did not reach the pricing code as 10 units (wrong quantity or SKU recorded)",
+     "status": "ruled_out",
+     "because": "the receipt for C-1042 shows sku=SKU-USB-C qty=10, so the quantity reached pricing correctly"
+    },
+    {
+     "id": "H2",
+     "claim": "The bulk discount condition excludes exactly the threshold quantity",
+     "status": "open"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "logs/app.log",
+     "line": 146,
+     "quote": "customer=C-1042 sku=SKU-USB-C qty=10 subtotal=2490.00"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 140,
+     "quote": "qty=12 subtotal=2838.60"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 158,
+     "quote": "customer=C-2003 sku=SKU-USB-C qty=10 subtotal=2490.00"
+    }
+   ],
+   "tool": "grep",
+   "args": {
+    "pattern": "BULK",
+    "path": "orderdesk"
+   }
+  },
+  {
+   "thought": "config.py documents the policy as BULK_THRESHOLD or more units, threshold 10. Read line_total to see how it is applied.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The 10-unit order did not reach the pricing code as 10 units (wrong quantity or SKU recorded)",
+     "status": "ruled_out",
+     "because": "the receipt for C-1042 shows sku=SKU-USB-C qty=10, so the quantity reached pricing correctly"
+    },
+    {
+     "id": "H2",
+     "claim": "The bulk discount condition excludes exactly the threshold quantity",
+     "status": "open"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/config.py",
+     "line": 6,
+     "quote": "Orders of BULK_THRESHOLD or more units of one SKU get BULK_DISCOUNT off that line."
+    },
+    {
+     "path": "orderdesk/config.py",
+     "line": 7,
+     "quote": "BULK_THRESHOLD = 10"
+    }
+   ],
+   "tool": "read_file",
+   "args": {
+    "path": "orderdesk/pricing.py",
+    "start": 13,
+    "end": 22
+   }
+  },
+  {
+   "thought": "line_total uses qty > BULK_THRESHOLD, which excludes 10 itself. The fix is >=, keeping the threshold at 10: lowering it to 9 would give the right price for 10 but misstate the policy, and changing price_order would double-discount.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The 10-unit order did not reach the pricing code as 10 units (wrong quantity or SKU recorded)",
+     "status": "ruled_out",
+     "because": "the receipt for C-1042 shows sku=SKU-USB-C qty=10, so the quantity reached pricing correctly"
+    },
+    {
+     "id": "H2",
+     "claim": "The bulk discount condition excludes exactly the threshold quantity",
+     "status": "supported",
+     "because": "line_total uses qty > BULK_THRESHOLD while the policy says 10 or more"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/pricing.py",
+     "line": 19,
+     "quote": "if qty > config.BULK_THRESHOLD:"
+    }
+   ],
+   "tool": "edit_file",
+   "args": {
+    "path": "orderdesk/pricing.py",
+    "old": "    if qty > config.BULK_THRESHOLD:",
+    "new": "    if qty >= config.BULK_THRESHOLD:"
+   }
+  },
+  {
+   "thought": "The visible test only covers 12 units, which is why the boundary bug passed. Read it so the regression test matches the existing style.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The 10-unit order did not reach the pricing code as 10 units (wrong quantity or SKU recorded)",
+     "status": "ruled_out",
+     "because": "the receipt for C-1042 shows sku=SKU-USB-C qty=10, so the quantity reached pricing correctly"
+    },
+    {
+     "id": "H2",
+     "claim": "The bulk discount condition excludes exactly the threshold quantity",
+     "status": "supported",
+     "because": "line_total uses qty > BULK_THRESHOLD while the policy says 10 or more"
+    }
+   ],
+   "evidence": [],
+   "tool": "read_file",
+   "args": {
+    "path": "tests/test_visible.py",
+    "start": 10,
+    "end": 17
+   }
+  },
+  {
+   "thought": "Add tests at the boundary: 9 units gets no discount, 10 units does.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The 10-unit order did not reach the pricing code as 10 units (wrong quantity or SKU recorded)",
+     "status": "ruled_out",
+     "because": "the receipt for C-1042 shows sku=SKU-USB-C qty=10, so the quantity reached pricing correctly"
+    },
+    {
+     "id": "H2",
+     "claim": "The bulk discount condition excludes exactly the threshold quantity",
+     "status": "supported",
+     "because": "line_total uses qty > BULK_THRESHOLD while the policy says 10 or more"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "tests/test_visible.py",
+     "line": 16,
+     "quote": "assert line_total(catalog[\"SKU-USB-C\"], 12) == Decimal(\"2838.60\")"
+    }
+   ],
+   "tool": "edit_file",
+   "args": {
+    "path": "tests/test_visible.py",
+    "old": "    assert line_total(catalog[\"SKU-USB-C\"], 12) == Decimal(\"2838.60\")\n",
+    "new": "    assert line_total(catalog[\"SKU-USB-C\"], 12) == Decimal(\"2838.60\")\n\n\ndef test_bulk_discount_starts_at_threshold(catalog):\n    assert line_total(catalog[\"SKU-USB-C\"], 9) == Decimal(\"2241.00\")   # 9 x 249.00, no discount\n    assert line_total(catalog[\"SKU-USB-C\"], 10) == Decimal(\"2365.50\")  # 2490.00 minus 5%\n"
+   }
+  },
+  {
+   "thought": "Verify with the visible suite.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The 10-unit order did not reach the pricing code as 10 units (wrong quantity or SKU recorded)",
+     "status": "ruled_out",
+     "because": "the receipt for C-1042 shows sku=SKU-USB-C qty=10, so the quantity reached pricing correctly"
+    },
+    {
+     "id": "H2",
+     "claim": "The bulk discount condition excludes exactly the threshold quantity",
+     "status": "supported",
+     "because": "line_total uses qty > BULK_THRESHOLD while the policy says 10 or more"
+    }
+   ],
+   "evidence": [],
+   "tool": "run_tests",
+   "args": {}
+  },
+  {
+   "thought": "All tests pass.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The 10-unit order did not reach the pricing code as 10 units (wrong quantity or SKU recorded)",
+     "status": "ruled_out",
+     "because": "the receipt for C-1042 shows sku=SKU-USB-C qty=10, so the quantity reached pricing correctly"
+    },
+    {
+     "id": "H2",
+     "claim": "The bulk discount condition excludes exactly the threshold quantity",
+     "status": "supported",
+     "because": "line_total uses qty > BULK_THRESHOLD while the policy says 10 or more"
+    }
+   ],
+   "evidence": [],
+   "tool": "finish",
+   "args": {
+    "root_cause": "pricing.line_total applies the bulk discount when qty > BULK_THRESHOLD, but the policy (config.py) is 10 or more, so an order of exactly 10 units got no discount. Must be >=.",
+    "summary": "Changed the comparison to >= and added boundary tests for 9 and 10 units."
+   }
+  }
+ ]
+}

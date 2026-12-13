@@ -1,0 +1,309 @@
+{
+ "task": "T003",
+ "author": "reference",
+ "steps": [
+  {
+   "thought": "A receipt's order number shows another customer's order, and some orders vanished. Both fit one story: two orders sharing an id, the second overwriting the first. It is rare and not reproducible on staging, so look for rare events in the log: restarts, cancellations, reloads.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Two orders end up with the same order id, so one overwrites the other",
+     "status": "open"
+    },
+    {
+     "id": "H2",
+     "claim": "Receipt emails are sent with the wrong order number (email problems this week)",
+     "status": "open"
+    }
+   ],
+   "evidence": [],
+   "tool": "grep",
+   "args": {
+    "pattern": "restart|cancel",
+    "path": "logs/app.log"
+   }
+  },
+  {
+   "thought": "Two cancellations (orders 12 and 47) and then a service restart that reloads the order store at line 666. Check whether order ids were issued twice across that restart.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Two orders end up with the same order id, so one overwrites the other",
+     "status": "open"
+    },
+    {
+     "id": "H2",
+     "claim": "Receipt emails are sent with the wrong order number (email problems this week)",
+     "status": "open"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "logs/app.log",
+     "line": 583,
+     "quote": "order cancelled order_id=12"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 586,
+     "quote": "order cancelled order_id=47"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 666,
+     "quote": "service restart: reloading order store"
+    }
+   ],
+   "tool": "grep",
+   "args": {
+    "pattern": "order placed order_id=9[01] ",
+    "path": "logs/app.log"
+   }
+  },
+  {
+   "thought": "Ids 90 and 91 were issued twice: to C-1093 and C-1005 before the restart, and to C-1166 and C-1072 after it. New orders overwriting old ones explains both symptoms. The ticket also mentions unreliable email; check whether the failing emails could have put a wrong number on receipts.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Two orders end up with the same order id, so one overwrites the other",
+     "status": "supported",
+     "because": "order ids 90 and 91 were each issued twice: before and after the restart, to different customers"
+    },
+    {
+     "id": "H2",
+     "claim": "Receipt emails are sent with the wrong order number (email problems this week)",
+     "status": "open"
+    },
+    {
+     "id": "H3",
+     "claim": "After a restart the id counter starts below the highest existing id, and the gap equals the number of cancelled orders",
+     "status": "open"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "logs/app.log",
+     "line": 491,
+     "quote": "order placed order_id=90 customer=C-1093"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 671,
+     "quote": "order placed order_id=90 customer=C-1166"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 676,
+     "quote": "order placed order_id=91 customer=C-1072"
+    }
+   ],
+   "tool": "grep",
+   "args": {
+    "pattern": "email",
+    "path": "logs/app.log"
+   }
+  },
+  {
+   "thought": "The failing emails are shipping notices that time out at the SMTP relay; receipts are emailed fine and carry the order id the order log shows. The id reuse is in the order log itself, so email is not the cause. Now see how the store picks the next id when it loads.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Two orders end up with the same order id, so one overwrites the other",
+     "status": "supported",
+     "because": "order ids 90 and 91 were each issued twice: before and after the restart, to different customers"
+    },
+    {
+     "id": "H2",
+     "claim": "Receipt emails are sent with the wrong order number (email problems this week)",
+     "status": "ruled_out",
+     "because": "the failing emails are shipping notices timing out at the SMTP relay; ids are reused in the order log itself"
+    },
+    {
+     "id": "H3",
+     "claim": "After a restart the id counter starts below the highest existing id, and the gap equals the number of cancelled orders",
+     "status": "open"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "logs/app.log",
+     "line": 527,
+     "quote": "subject='Your order 17 has shipped' error=smtp relay timeout after 10s"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 333,
+     "quote": "receipt emailed order_id=61"
+    }
+   ],
+   "tool": "read_file",
+   "args": {
+    "path": "orderdesk/storage.py",
+    "start": 10,
+    "end": 33
+   }
+  },
+  {
+   "thought": "_next_id = len(self._orders) + 1. Cancelled orders are deleted from the store, so after 2 cancellations the store holds 89 orders while the highest id is 91: the counter restarts at 90, and save() silently overwrites. Use the highest existing id instead. Existing orders keep their ids.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Two orders end up with the same order id, so one overwrites the other",
+     "status": "supported",
+     "because": "order ids 90 and 91 were each issued twice: before and after the restart, to different customers"
+    },
+    {
+     "id": "H2",
+     "claim": "Receipt emails are sent with the wrong order number (email problems this week)",
+     "status": "ruled_out",
+     "because": "the failing emails are shipping notices timing out at the SMTP relay; ids are reused in the order log itself"
+    },
+    {
+     "id": "H3",
+     "claim": "After a restart the id counter starts below the highest existing id, and the gap equals the number of cancelled orders",
+     "status": "supported",
+     "because": "_next_id is len(self._orders) + 1; with 91 orders and 2 cancelled, len is 89, so the counter restarts at 90"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/storage.py",
+     "line": 19,
+     "quote": "self._next_id = len(self._orders) + 1"
+    },
+    {
+     "path": "orderdesk/storage.py",
+     "line": 31,
+     "quote": "self._orders[order.order_id] = order"
+    }
+   ],
+   "tool": "edit_file",
+   "args": {
+    "path": "orderdesk/storage.py",
+    "old": "        self._next_id = len(self._orders) + 1",
+    "new": "        self._next_id = max(self._orders, default=0) + 1"
+   }
+  },
+  {
+   "thought": "No visible test restarts the store after a cancellation. Read the cancellation test to add one next to it.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Two orders end up with the same order id, so one overwrites the other",
+     "status": "supported",
+     "because": "order ids 90 and 91 were each issued twice: before and after the restart, to different customers"
+    },
+    {
+     "id": "H2",
+     "claim": "Receipt emails are sent with the wrong order number (email problems this week)",
+     "status": "ruled_out",
+     "because": "the failing emails are shipping notices timing out at the SMTP relay; ids are reused in the order log itself"
+    },
+    {
+     "id": "H3",
+     "claim": "After a restart the id counter starts below the highest existing id, and the gap equals the number of cancelled orders",
+     "status": "supported",
+     "because": "_next_id is len(self._orders) + 1; with 91 orders and 2 cancelled, len is 89, so the counter restarts at 90"
+    }
+   ],
+   "evidence": [],
+   "tool": "read_file",
+   "args": {
+    "path": "tests/test_visible.py",
+    "start": 43,
+    "end": 47
+   }
+  },
+  {
+   "thought": "Regression test: place two orders, cancel the first, reopen the store from disk; the next id must be after the highest, not reused.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Two orders end up with the same order id, so one overwrites the other",
+     "status": "supported",
+     "because": "order ids 90 and 91 were each issued twice: before and after the restart, to different customers"
+    },
+    {
+     "id": "H2",
+     "claim": "Receipt emails are sent with the wrong order number (email problems this week)",
+     "status": "ruled_out",
+     "because": "the failing emails are shipping notices timing out at the SMTP relay; ids are reused in the order log itself"
+    },
+    {
+     "id": "H3",
+     "claim": "After a restart the id counter starts below the highest existing id, and the gap equals the number of cancelled orders",
+     "status": "supported",
+     "because": "_next_id is len(self._orders) + 1; with 91 orders and 2 cancelled, len is 89, so the counter restarts at 90"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "tests/test_visible.py",
+     "line": 47,
+     "quote": "assert service.store.get(order.order_id) is None"
+    }
+   ],
+   "tool": "edit_file",
+   "args": {
+    "path": "tests/test_visible.py",
+    "old": "    assert service.store.get(order.order_id) is None\n",
+    "new": "    assert service.store.get(order.order_id) is None\n\n\ndef test_ids_not_reused_after_cancel_and_restart(service):\n    from orderdesk.storage import OrderStore\n    first = service.place_order(\"C-1\", [OrderLine(\"SKU-MOUSE\", 1)])\n    second = service.place_order(\"C-2\", [OrderLine(\"SKU-MOUSE\", 1)])\n    service.cancel_order(first.order_id)\n    reopened = OrderStore(service.store.path)\n    assert reopened.next_id() == second.order_id + 1\n"
+   }
+  },
+  {
+   "thought": "Verify.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Two orders end up with the same order id, so one overwrites the other",
+     "status": "supported",
+     "because": "order ids 90 and 91 were each issued twice: before and after the restart, to different customers"
+    },
+    {
+     "id": "H2",
+     "claim": "Receipt emails are sent with the wrong order number (email problems this week)",
+     "status": "ruled_out",
+     "because": "the failing emails are shipping notices timing out at the SMTP relay; ids are reused in the order log itself"
+    },
+    {
+     "id": "H3",
+     "claim": "After a restart the id counter starts below the highest existing id, and the gap equals the number of cancelled orders",
+     "status": "supported",
+     "because": "_next_id is len(self._orders) + 1; with 91 orders and 2 cancelled, len is 89, so the counter restarts at 90"
+    }
+   ],
+   "evidence": [],
+   "tool": "run_tests",
+   "args": {}
+  },
+  {
+   "thought": "All tests pass.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Two orders end up with the same order id, so one overwrites the other",
+     "status": "supported",
+     "because": "order ids 90 and 91 were each issued twice: before and after the restart, to different customers"
+    },
+    {
+     "id": "H2",
+     "claim": "Receipt emails are sent with the wrong order number (email problems this week)",
+     "status": "ruled_out",
+     "because": "the failing emails are shipping notices timing out at the SMTP relay; ids are reused in the order log itself"
+    },
+    {
+     "id": "H3",
+     "claim": "After a restart the id counter starts below the highest existing id, and the gap equals the number of cancelled orders",
+     "status": "supported",
+     "because": "_next_id is len(self._orders) + 1; with 91 orders and 2 cancelled, len is 89, so the counter restarts at 90"
+    }
+   ],
+   "evidence": [],
+   "tool": "finish",
+   "args": {
+    "root_cause": "OrderStore seeds _next_id from len(self._orders) + 1 when it loads. Cancelled orders are deleted, so after 2 cancellations and a restart the counter started at 90 although ids 90 and 91 already existed; new orders reused those ids and save() overwrote the old orders. The email failures are unrelated.",
+    "summary": "Seed the counter from the highest existing id; added a cancel-then-restart regression test."
+   }
+  }
+ ]
+}

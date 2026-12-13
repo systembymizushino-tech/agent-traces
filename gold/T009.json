@@ -1,0 +1,231 @@
+{
+ "task": "T009",
+ "author": "reference",
+ "steps": [
+  {
+   "thought": "Most payments failed for 40 minutes yet a 25%-over-60-seconds alert never paged. Either the rule is misconfigured or the metric it reads is wrong. The monitoring log should show what the rule actually saw.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The alert threshold or minimum-events setting is wrong for this traffic",
+     "status": "open"
+    },
+    {
+     "id": "H2",
+     "claim": "The failure rate the alert sees is diluted: the window holds far more than 60 seconds of events",
+     "status": "open"
+    }
+   ],
+   "evidence": [],
+   "tool": "grep",
+   "args": {
+    "pattern": "alert rule|events_in_window",
+    "path": "logs/app.log"
+   }
+  },
+  {
+   "thought": "The rule is as described (> 0.25 over 60s, min 10 events). But events_in_window grows steadily all day: 51, 104, 150 ... 1665. A 60-second window at this traffic (about 10 checkouts a minute) should hold roughly 10 events, not thousands. Look at the rate during the outage.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The alert threshold or minimum-events setting is wrong for this traffic",
+     "status": "open"
+    },
+    {
+     "id": "H2",
+     "claim": "The failure rate the alert sees is diluted: the window holds far more than 60 seconds of events",
+     "status": "open"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "logs/app.log",
+     "line": 1,
+     "quote": "failure share of checkout payments > 0.25 over 60s, min 10 events"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 508,
+     "quote": "events_in_window=51"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 1009,
+     "quote": "events_in_window=104"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 16380,
+     "quote": "events_in_window=1665"
+    }
+   ],
+   "tool": "grep",
+   "args": {
+    "pattern": "monitoring: metric payments_error_rate=0\\.0[3-9]",
+    "path": "logs/app.log"
+   }
+  },
+  {
+   "thought": "During the outage the rate only reached 0.062 with 2,077 events in the window: the failures are averaged with hours of healthy checkouts. The threshold is fine; the window is not evicting. Read the metric.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The alert threshold or minimum-events setting is wrong for this traffic",
+     "status": "ruled_out",
+     "because": "lowering the threshold would not help: the rate peaks at 0.062 because failures are averaged with hours of healthy events; the window size is what is wrong"
+    },
+    {
+     "id": "H2",
+     "claim": "The failure rate the alert sees is diluted: the window holds far more than 60 seconds of events",
+     "status": "supported",
+     "because": "events_in_window keeps growing past 2,000 and the error rate peaks at 0.062 during an outage where most payments failed"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "logs/app.log",
+     "line": 20804,
+     "quote": "payments_error_rate=0.062 events_in_window=2077"
+    }
+   ],
+   "tool": "read_file",
+   "args": {
+    "path": "orderdesk/metrics.py",
+    "start": 14,
+    "end": 34
+   }
+  },
+  {
+   "thought": "_evict compares the event's age in seconds (clock is time.time, seconds) with window_seconds * 1000, as if ages were milliseconds. A 60-second window keeps 60,000 seconds, about 16.7 hours. Fix the comparison; threshold and min_events stay unchanged.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The alert threshold or minimum-events setting is wrong for this traffic",
+     "status": "ruled_out",
+     "because": "lowering the threshold would not help: the rate peaks at 0.062 because failures are averaged with hours of healthy events; the window size is what is wrong"
+    },
+    {
+     "id": "H2",
+     "claim": "The failure rate the alert sees is diluted: the window holds far more than 60 seconds of events",
+     "status": "supported",
+     "because": "events_in_window keeps growing past 2,000 and the error rate peaks at 0.062 during an outage where most payments failed"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/metrics.py",
+     "line": 26,
+     "quote": "now - self._events[0][0] > self.window_seconds * 1000:"
+    },
+    {
+     "path": "orderdesk/metrics.py",
+     "line": 15,
+     "quote": "def __init__(self, window_seconds=60.0, clock=time.time):"
+    }
+   ],
+   "tool": "edit_file",
+   "args": {
+    "path": "orderdesk/metrics.py",
+    "old": "now - self._events[0][0] > self.window_seconds * 1000:",
+    "new": "now - self._events[0][0] > self.window_seconds:"
+   }
+  },
+  {
+   "thought": "The visible test records all its events within 10 seconds, so eviction never runs: that is why it passed. Read it to add the missing case.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The alert threshold or minimum-events setting is wrong for this traffic",
+     "status": "ruled_out",
+     "because": "lowering the threshold would not help: the rate peaks at 0.062 because failures are averaged with hours of healthy events; the window size is what is wrong"
+    },
+    {
+     "id": "H2",
+     "claim": "The failure rate the alert sees is diluted: the window holds far more than 60 seconds of events",
+     "status": "supported",
+     "because": "events_in_window keeps growing past 2,000 and the error rate peaks at 0.062 during an outage where most payments failed"
+    }
+   ],
+   "evidence": [],
+   "tool": "read_file",
+   "args": {
+    "path": "tests/test_quotes_and_jobs.py",
+    "start": 70,
+    "end": 80
+   }
+  },
+  {
+   "thought": "Regression test: a long healthy period, then a minute of failures, must page.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The alert threshold or minimum-events setting is wrong for this traffic",
+     "status": "ruled_out",
+     "because": "lowering the threshold would not help: the rate peaks at 0.062 because failures are averaged with hours of healthy events; the window size is what is wrong"
+    },
+    {
+     "id": "H2",
+     "claim": "The failure rate the alert sees is diluted: the window holds far more than 60 seconds of events",
+     "status": "supported",
+     "because": "events_in_window keeps growing past 2,000 and the error rate peaks at 0.062 during an outage where most payments failed"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "tests/test_quotes_and_jobs.py",
+     "line": 79,
+     "quote": "rule.evaluate()"
+    }
+   ],
+   "tool": "edit_file",
+   "args": {
+    "path": "tests/test_quotes_and_jobs.py",
+    "old": "    rule.evaluate()\n    assert rule.firing and len(paged) == 1\n",
+    "new": "    rule.evaluate()\n    assert rule.firing and len(paged) == 1\n\n\ndef test_alert_fires_after_long_healthy_period():\n    from orderdesk.metrics import RollingRate, AlertRule\n    now = [1000.0]\n    m = RollingRate(60, clock=lambda: now[0])\n    paged = []\n    rule = AlertRule(\"payments_error_rate\", m, 0.25, min_events=10, pager=paged.append)\n    for _ in range(600):              # two hours of healthy checkouts, one every 12 s\n        now[0] += 12\n        m.record(failed=False)\n    for _ in range(20):               # then a minute where most payments fail\n        now[0] += 3\n        m.record(failed=True)\n    rule.evaluate()\n    assert rule.firing and len(paged) == 1\n"
+   }
+  },
+  {
+   "thought": "Verify.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The alert threshold or minimum-events setting is wrong for this traffic",
+     "status": "ruled_out",
+     "because": "lowering the threshold would not help: the rate peaks at 0.062 because failures are averaged with hours of healthy events; the window size is what is wrong"
+    },
+    {
+     "id": "H2",
+     "claim": "The failure rate the alert sees is diluted: the window holds far more than 60 seconds of events",
+     "status": "supported",
+     "because": "events_in_window keeps growing past 2,000 and the error rate peaks at 0.062 during an outage where most payments failed"
+    }
+   ],
+   "evidence": [],
+   "tool": "run_tests",
+   "args": {}
+  },
+  {
+   "thought": "All tests pass.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The alert threshold or minimum-events setting is wrong for this traffic",
+     "status": "ruled_out",
+     "because": "lowering the threshold would not help: the rate peaks at 0.062 because failures are averaged with hours of healthy events; the window size is what is wrong"
+    },
+    {
+     "id": "H2",
+     "claim": "The failure rate the alert sees is diluted: the window holds far more than 60 seconds of events",
+     "status": "supported",
+     "because": "events_in_window keeps growing past 2,000 and the error rate peaks at 0.062 during an outage where most payments failed"
+    }
+   ],
+   "evidence": [],
+   "tool": "finish",
+   "args": {
+    "root_cause": "RollingRate._evict compares event ages in seconds with window_seconds * 1000, so the 60-second window really keeps about 16.7 hours of events. During the outage the failures were averaged with hours of healthy checkouts (rate peaked at 0.062 with 2,077 events in the window), so the 25% alert never fired. The threshold is not the problem.",
+    "summary": "Evict events older than window_seconds; threshold and min events unchanged. Added a test with two healthy hours followed by a failing minute."
+   }
+  }
+ ]
+}

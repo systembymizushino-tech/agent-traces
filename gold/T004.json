@@ -1,0 +1,364 @@
+{
+ "task": "T004",
+ "author": "reference",
+ "steps": [
+  {
+   "thought": "Customers were charged twice; the provider saw different idempotency keys for the same order, while our records show one payment. So two separate charge requests with different keys were made for one order. Start from the reconciliation alerts to get concrete affected orders.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "PaymentClient retries within one checkout use a new idempotency key per attempt",
+     "status": "open"
+    },
+    {
+     "id": "H2",
+     "claim": "A second component (not checkout) charges the same order again with a different key",
+     "status": "open"
+    }
+   ],
+   "evidence": [],
+   "tool": "grep",
+   "args": {
+    "pattern": "reconciliation",
+    "path": "logs/app.log"
+   }
+  },
+  {
+   "thought": "Order 121 was charged twice for 2759.08. Follow everything that happened to that order.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "PaymentClient retries within one checkout use a new idempotency key per attempt",
+     "status": "open"
+    },
+    {
+     "id": "H2",
+     "claim": "A second component (not checkout) charges the same order again with a different key",
+     "status": "open"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "logs/app.log",
+     "line": 2928,
+     "quote": "ALERT reconciliation mismatch reference=order-121 provider_charges=2 amount_each=2759.08"
+    }
+   ],
+   "tool": "grep",
+   "args": {
+    "pattern": "order-121|order_id=121",
+    "path": "logs/app.log"
+   }
+  },
+  {
+   "thought": "During the outage checkout tried order 121 four times; two attempts ended with the connection dropped (the provider may have charged before closing), and checkout left it payment_pending. Later the recovery job charged it successfully. Two code paths charged the order. Now compare the idempotency keys each path uses.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "PaymentClient retries within one checkout use a new idempotency key per attempt",
+     "status": "open"
+    },
+    {
+     "id": "H2",
+     "claim": "A second component (not checkout) charges the same order again with a different key",
+     "status": "supported",
+     "because": "checkout gave up on order 121 (left payment_pending) and the recovery job later charged it again successfully"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "logs/app.log",
+     "line": 1338,
+     "quote": "charge attempt 1 failed reference=order-121 error=RemoteDisconnected"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 1343,
+     "quote": "checkout payment pending order_id=121"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 1934,
+     "quote": "recovering payment order_id=121 run=1"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 1935,
+     "quote": "charge ok reference=order-121 charge_id=ch_1165"
+    }
+   ],
+   "tool": "grep",
+   "args": {
+    "pattern": "idempotency",
+    "path": "orderdesk"
+   }
+  },
+  {
+   "thought": "Checkout uses order-{id}; the recovery job uses order-{id}-recovery-{n}, a different key. Before concluding, check H1: does the client keep one key across its own retries?",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "PaymentClient retries within one checkout use a new idempotency key per attempt",
+     "status": "open"
+    },
+    {
+     "id": "H2",
+     "claim": "A second component (not checkout) charges the same order again with a different key",
+     "status": "supported",
+     "because": "checkout gave up on order 121 (left payment_pending) and the recovery job later charged it again successfully"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/checkout.py",
+     "line": 23,
+     "quote": "idempotency_key=f\"order-{order.order_id}\")"
+    },
+    {
+     "path": "orderdesk/jobs.py",
+     "line": 33,
+     "quote": "idempotency_key=f\"order-{order.order_id}-recovery-{n}\")"
+    }
+   ],
+   "tool": "read_file",
+   "args": {
+    "path": "orderdesk/payments.py",
+    "start": 45,
+    "end": 70
+   }
+  },
+  {
+   "thought": "The client computes the key once and reuses it on every retry, so the noisy retry warnings are not the cause. The recovery job must reuse the order's key so the provider returns the charge it already made (or makes it, if it never happened). A key per order, not a constant, so different orders still get separate charges.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "PaymentClient retries within one checkout use a new idempotency key per attempt",
+     "status": "ruled_out",
+     "because": "charge() computes key once before the retry loop and sends the same key on every attempt"
+    },
+    {
+     "id": "H2",
+     "claim": "A second component (not checkout) charges the same order again with a different key",
+     "status": "supported",
+     "because": "checkout gave up on order 121 (left payment_pending) and the recovery job later charged it again successfully"
+    },
+    {
+     "id": "H3",
+     "claim": "The recovery job's key differs from checkout's, so when a dropped checkout attempt was in fact charged, recovery creates a second charge",
+     "status": "supported",
+     "because": "checkout key order-{id}, recovery key order-{id}-recovery-{n}; the provider dedupes per key only"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/payments.py",
+     "line": 48,
+     "quote": "key = idempotency_key or str(uuid.uuid4())"
+    },
+    {
+     "path": "orderdesk/payments.py",
+     "line": 52,
+     "quote": "resp = self._post(\"/v1/charges\", body, key)"
+    }
+   ],
+   "tool": "read_file",
+   "args": {
+    "path": "orderdesk/jobs.py",
+    "start": 24,
+    "end": 50
+   }
+  },
+  {
+   "thought": "Change the recovery key to the checkout key.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "PaymentClient retries within one checkout use a new idempotency key per attempt",
+     "status": "ruled_out",
+     "because": "charge() computes key once before the retry loop and sends the same key on every attempt"
+    },
+    {
+     "id": "H2",
+     "claim": "A second component (not checkout) charges the same order again with a different key",
+     "status": "supported",
+     "because": "checkout gave up on order 121 (left payment_pending) and the recovery job later charged it again successfully"
+    },
+    {
+     "id": "H3",
+     "claim": "The recovery job's key differs from checkout's, so when a dropped checkout attempt was in fact charged, recovery creates a second charge",
+     "status": "supported",
+     "because": "checkout key order-{id}, recovery key order-{id}-recovery-{n}; the provider dedupes per key only"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/jobs.py",
+     "line": 32,
+     "quote": "charge_id = self.payments.charge(order.total, reference=f\"order-{order.order_id}\","
+    }
+   ],
+   "tool": "edit_file",
+   "args": {
+    "path": "orderdesk/jobs.py",
+    "old": "idempotency_key=f\"order-{order.order_id}-recovery-{n}\")",
+    "new": "idempotency_key=f\"order-{order.order_id}\")"
+   }
+  },
+  {
+   "thought": "Check how the fake provider can simulate the incident: a charge that succeeds but whose response is lost.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "PaymentClient retries within one checkout use a new idempotency key per attempt",
+     "status": "ruled_out",
+     "because": "charge() computes key once before the retry loop and sends the same key on every attempt"
+    },
+    {
+     "id": "H2",
+     "claim": "A second component (not checkout) charges the same order again with a different key",
+     "status": "supported",
+     "because": "checkout gave up on order 121 (left payment_pending) and the recovery job later charged it again successfully"
+    },
+    {
+     "id": "H3",
+     "claim": "The recovery job's key differs from checkout's, so when a dropped checkout attempt was in fact charged, recovery creates a second charge",
+     "status": "supported",
+     "because": "checkout key order-{id}, recovery key order-{id}-recovery-{n}; the provider dedupes per key only"
+    }
+   ],
+   "evidence": [],
+   "tool": "grep",
+   "args": {
+    "pattern": "drop|charges_for",
+    "path": "tests/fake_provider.py"
+   }
+  },
+  {
+   "thought": "'drop' processes the charge and closes the connection, exactly the incident. Read the existing recovery test to add a regression test beside it.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "PaymentClient retries within one checkout use a new idempotency key per attempt",
+     "status": "ruled_out",
+     "because": "charge() computes key once before the retry loop and sends the same key on every attempt"
+    },
+    {
+     "id": "H2",
+     "claim": "A second component (not checkout) charges the same order again with a different key",
+     "status": "supported",
+     "because": "checkout gave up on order 121 (left payment_pending) and the recovery job later charged it again successfully"
+    },
+    {
+     "id": "H3",
+     "claim": "The recovery job's key differs from checkout's, so when a dropped checkout attempt was in fact charged, recovery creates a second charge",
+     "status": "supported",
+     "because": "checkout key order-{id}, recovery key order-{id}-recovery-{n}; the provider dedupes per key only"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "tests/fake_provider.py",
+     "line": 10,
+     "quote": "\"drop\"             process the charge, then close the connection without a response"
+    }
+   ],
+   "tool": "read_file",
+   "args": {
+    "path": "tests/test_quotes_and_jobs.py",
+    "start": 33,
+    "end": 45
+   }
+  },
+  {
+   "thought": "Regression test: checkout's attempts are charged but dropped, the order goes pending, recovery runs; the provider must hold exactly one charge for the order.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "PaymentClient retries within one checkout use a new idempotency key per attempt",
+     "status": "ruled_out",
+     "because": "charge() computes key once before the retry loop and sends the same key on every attempt"
+    },
+    {
+     "id": "H2",
+     "claim": "A second component (not checkout) charges the same order again with a different key",
+     "status": "supported",
+     "because": "checkout gave up on order 121 (left payment_pending) and the recovery job later charged it again successfully"
+    },
+    {
+     "id": "H3",
+     "claim": "The recovery job's key differs from checkout's, so when a dropped checkout attempt was in fact charged, recovery creates a second charge",
+     "status": "supported",
+     "because": "checkout key order-{id}, recovery key order-{id}-recovery-{n}; the provider dedupes per key only"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "tests/test_quotes_and_jobs.py",
+     "line": 43,
+     "quote": "assert job.run_once() == (1, 0, 0)"
+    }
+   ],
+   "tool": "edit_file",
+   "args": {
+    "path": "tests/test_quotes_and_jobs.py",
+    "old": "        assert job.run_once() == (1, 0, 0)\n        assert service.store.get(order.order_id).status == \"paid\"\n",
+    "new": "        assert job.run_once() == (1, 0, 0)\n        assert service.store.get(order.order_id).status == \"paid\"\n\n\ndef test_recovery_after_lost_response_charges_once(service):\n    with FakeProvider(script=[\"drop\", \"drop\"]) as p:\n        co = CheckoutService(service, _client(p.url))\n        order, charge = co.checkout(\"C-1\", [OrderLine(\"SKU-MOUSE\", 1)])\n        assert charge is None\n        PaymentRecoveryJob(service.store, _client(p.url), service).run_once()\n        assert service.store.get(order.order_id).status == \"paid\"\n        assert len(p.charges_for(f\"order-{order.order_id}\")) == 1\n"
+   }
+  },
+  {
+   "thought": "Verify.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "PaymentClient retries within one checkout use a new idempotency key per attempt",
+     "status": "ruled_out",
+     "because": "charge() computes key once before the retry loop and sends the same key on every attempt"
+    },
+    {
+     "id": "H2",
+     "claim": "A second component (not checkout) charges the same order again with a different key",
+     "status": "supported",
+     "because": "checkout gave up on order 121 (left payment_pending) and the recovery job later charged it again successfully"
+    },
+    {
+     "id": "H3",
+     "claim": "The recovery job's key differs from checkout's, so when a dropped checkout attempt was in fact charged, recovery creates a second charge",
+     "status": "supported",
+     "because": "checkout key order-{id}, recovery key order-{id}-recovery-{n}; the provider dedupes per key only"
+    }
+   ],
+   "evidence": [],
+   "tool": "run_tests",
+   "args": {}
+  },
+  {
+   "thought": "All tests pass.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "PaymentClient retries within one checkout use a new idempotency key per attempt",
+     "status": "ruled_out",
+     "because": "charge() computes key once before the retry loop and sends the same key on every attempt"
+    },
+    {
+     "id": "H2",
+     "claim": "A second component (not checkout) charges the same order again with a different key",
+     "status": "supported",
+     "because": "checkout gave up on order 121 (left payment_pending) and the recovery job later charged it again successfully"
+    },
+    {
+     "id": "H3",
+     "claim": "The recovery job's key differs from checkout's, so when a dropped checkout attempt was in fact charged, recovery creates a second charge",
+     "status": "supported",
+     "because": "checkout key order-{id}, recovery key order-{id}-recovery-{n}; the provider dedupes per key only"
+    }
+   ],
+   "evidence": [],
+   "tool": "finish",
+   "args": {
+    "root_cause": "PaymentRecoveryJob.run_once charges pending orders with idempotency_key order-{id}-recovery-{n}, a different key from checkout's order-{id}. During the outage some checkout attempts were charged but the response was dropped, so the order stayed payment_pending; the recovery job then charged again under a new key and the provider, which dedupes per key, made a second charge. PaymentClient itself reuses one key across retries.",
+    "summary": "The recovery job now uses the order's checkout key. Added a test with dropped responses asserting one provider charge. Affected customers from the reconciliation alerts need refunds."
+   }
+  }
+ ]
+}

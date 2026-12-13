@@ -1,0 +1,350 @@
+{
+ "task": "T008",
+ "author": "reference",
+ "steps": [
+  {
+   "thought": "Ops switched the marketing flag off and reloaded without a restart, yet the marketing email keeps going out. Find the flag change in the log and what happened after it.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The flag value 'off' is not parsed as false",
+     "status": "open"
+    },
+    {
+     "id": "H2",
+     "claim": "The flag is read once and cached, so the reload without restart is never seen",
+     "status": "open"
+    },
+    {
+     "id": "H3",
+     "claim": "The email sending failures caused retries that re-sent queued marketing emails",
+     "status": "open"
+    }
+   ],
+   "evidence": [],
+   "tool": "grep",
+   "args": {
+    "pattern": "orderdesk.ops",
+    "path": "logs/app.log"
+   }
+  },
+  {
+   "thought": "The flag went on at start, off at line 1087, and the reload succeeded at 1088. Look at the receipts right after the reload.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The flag value 'off' is not parsed as false",
+     "status": "open"
+    },
+    {
+     "id": "H2",
+     "claim": "The flag is read once and cached, so the reload without restart is never seen",
+     "status": "open"
+    },
+    {
+     "id": "H3",
+     "claim": "The email sending failures caused retries that re-sent queued marketing emails",
+     "status": "open"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "logs/app.log",
+     "line": 1087,
+     "quote": "config change by ops: ORDERDESK_FLAG_MARKETING_EMAILS=off"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 1088,
+     "quote": "config reloaded without restart"
+    }
+   ],
+   "tool": "read_file",
+   "args": {
+    "path": "logs/app.log",
+    "start": 1086,
+    "end": 1100
+   }
+  },
+  {
+   "thought": "Seven seconds after the reload, a new order's receipt still queued the marketing email: a fresh decision to send, not a retry, so the email failures are not involved. Read how flags are evaluated.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The flag value 'off' is not parsed as false",
+     "status": "open"
+    },
+    {
+     "id": "H2",
+     "claim": "The flag is read once and cached, so the reload without restart is never seen",
+     "status": "open"
+    },
+    {
+     "id": "H3",
+     "claim": "The email sending failures caused retries that re-sent queued marketing emails",
+     "status": "ruled_out",
+     "because": "the marketing email after the switch is newly queued for a new order (C-8301, order 91), not a retry of an earlier send"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "logs/app.log",
+     "line": 1098,
+     "quote": "marketing email queued to=C-8301 campaign=winter-sale"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 1094,
+     "quote": "order placed order_id=91 customer=C-8301"
+    }
+   ],
+   "tool": "read_file",
+   "args": {
+    "path": "orderdesk/flags.py"
+   }
+  },
+  {
+   "thought": "_parse handles 'off' correctly. But lookups without an explicit env go through _from_process_env, which is wrapped in lru_cache as a performance shortcut: the first answer ('on') is kept for the life of the process, so a reload without restart can never turn it off. The visible flag test passes an env dict, which bypasses the cache. Confirm the notifier uses the process path.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The flag value 'off' is not parsed as false",
+     "status": "ruled_out",
+     "because": "_parse puts 'off' in FALSE and returns False"
+    },
+    {
+     "id": "H2",
+     "claim": "The flag is read once and cached, so the reload without restart is never seen",
+     "status": "supported",
+     "because": "lookups without an explicit env go through _from_process_env, which is wrapped in lru_cache, so the first value is kept for the life of the process"
+    },
+    {
+     "id": "H3",
+     "claim": "The email sending failures caused retries that re-sent queued marketing emails",
+     "status": "ruled_out",
+     "because": "the marketing email after the switch is newly queued for a new order (C-8301, order 91), not a retry of an earlier send"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/flags.py",
+     "line": 27,
+     "quote": "@lru_cache(maxsize=None)"
+    },
+    {
+     "path": "orderdesk/flags.py",
+     "line": 23,
+     "quote": "return _from_process_env(name)"
+    },
+    {
+     "path": "orderdesk/flags.py",
+     "line": 39,
+     "quote": "if value in FALSE:"
+    }
+   ],
+   "tool": "grep",
+   "args": {
+    "pattern": "is_enabled|self.env = |env=None",
+    "path": "orderdesk"
+   }
+  },
+  {
+   "thought": "The notifier calls is_enabled('marketing_emails', self.env), and EmailNotifier's env defaults to None (only tests inject one), so production takes the cached path. Remove the cache: reading one environment variable per receipt is cheap, and the docstring promises the flag follows the environment.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The flag value 'off' is not parsed as false",
+     "status": "ruled_out",
+     "because": "_parse puts 'off' in FALSE and returns False"
+    },
+    {
+     "id": "H2",
+     "claim": "The flag is read once and cached, so the reload without restart is never seen",
+     "status": "supported",
+     "because": "lookups without an explicit env go through _from_process_env, which is wrapped in lru_cache, so the first value is kept for the life of the process"
+    },
+    {
+     "id": "H3",
+     "claim": "The email sending failures caused retries that re-sent queued marketing emails",
+     "status": "ruled_out",
+     "because": "the marketing email after the switch is newly queued for a new order (C-8301, order 91), not a retry of an earlier send"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/notifications.py",
+     "line": 32,
+     "quote": "if flags.is_enabled(\"marketing_emails\", self.env):"
+    },
+    {
+     "path": "orderdesk/notifications.py",
+     "line": 9,
+     "quote": "def __init__(self, transport, max_attempts=2, env=None):"
+    }
+   ],
+   "tool": "edit_file",
+   "args": {
+    "path": "orderdesk/flags.py",
+    "old": "@lru_cache(maxsize=None)\ndef _from_process_env(name):\n    # Flags are checked on every email send; parse each process-level flag only once.\n",
+    "new": "def _from_process_env(name):\n    # Read on every call so a config reload takes effect without a restart.\n"
+   }
+  },
+  {
+   "thought": "Remove the now unused import.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The flag value 'off' is not parsed as false",
+     "status": "ruled_out",
+     "because": "_parse puts 'off' in FALSE and returns False"
+    },
+    {
+     "id": "H2",
+     "claim": "The flag is read once and cached, so the reload without restart is never seen",
+     "status": "supported",
+     "because": "lookups without an explicit env go through _from_process_env, which is wrapped in lru_cache, so the first value is kept for the life of the process"
+    },
+    {
+     "id": "H3",
+     "claim": "The email sending failures caused retries that re-sent queued marketing emails",
+     "status": "ruled_out",
+     "because": "the marketing email after the switch is newly queued for a new order (C-8301, order 91), not a retry of an earlier send"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/flags.py",
+     "line": 7,
+     "quote": "from functools import lru_cache"
+    }
+   ],
+   "tool": "edit_file",
+   "args": {
+    "path": "orderdesk/flags.py",
+    "old": "import os\nfrom functools import lru_cache\n",
+    "new": "import os\n"
+   }
+  },
+  {
+   "thought": "The existing flag test only uses an injected env. Read it to add a test for the process-environment path.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The flag value 'off' is not parsed as false",
+     "status": "ruled_out",
+     "because": "_parse puts 'off' in FALSE and returns False"
+    },
+    {
+     "id": "H2",
+     "claim": "The flag is read once and cached, so the reload without restart is never seen",
+     "status": "supported",
+     "because": "lookups without an explicit env go through _from_process_env, which is wrapped in lru_cache, so the first value is kept for the life of the process"
+    },
+    {
+     "id": "H3",
+     "claim": "The email sending failures caused retries that re-sent queued marketing emails",
+     "status": "ruled_out",
+     "because": "the marketing email after the switch is newly queued for a new order (C-8301, order 91), not a retry of an earlier send"
+    }
+   ],
+   "evidence": [],
+   "tool": "read_file",
+   "args": {
+    "path": "tests/test_quotes_and_jobs.py",
+    "start": 54,
+    "end": 58
+   }
+  },
+  {
+   "thought": "Regression test: switching the process environment from on to off must take effect on the next lookup.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The flag value 'off' is not parsed as false",
+     "status": "ruled_out",
+     "because": "_parse puts 'off' in FALSE and returns False"
+    },
+    {
+     "id": "H2",
+     "claim": "The flag is read once and cached, so the reload without restart is never seen",
+     "status": "supported",
+     "because": "lookups without an explicit env go through _from_process_env, which is wrapped in lru_cache, so the first value is kept for the life of the process"
+    },
+    {
+     "id": "H3",
+     "claim": "The email sending failures caused retries that re-sent queued marketing emails",
+     "status": "ruled_out",
+     "because": "the marketing email after the switch is newly queued for a new order (C-8301, order 91), not a retry of an earlier send"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "tests/test_quotes_and_jobs.py",
+     "line": 57,
+     "quote": "assert is_enabled(\"marketing_emails\", env={}) is False"
+    }
+   ],
+   "tool": "edit_file",
+   "args": {
+    "path": "tests/test_quotes_and_jobs.py",
+    "old": "    assert is_enabled(\"marketing_emails\", env={}) is False\n",
+    "new": "    assert is_enabled(\"marketing_emails\", env={}) is False\n\n\ndef test_flag_follows_process_env_without_restart(monkeypatch):\n    from orderdesk.flags import is_enabled\n    monkeypatch.setenv(\"ORDERDESK_FLAG_MARKETING_EMAILS\", \"on\")\n    assert is_enabled(\"marketing_emails\") is True\n    monkeypatch.setenv(\"ORDERDESK_FLAG_MARKETING_EMAILS\", \"off\")\n    assert is_enabled(\"marketing_emails\") is False\n"
+   }
+  },
+  {
+   "thought": "Verify.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The flag value 'off' is not parsed as false",
+     "status": "ruled_out",
+     "because": "_parse puts 'off' in FALSE and returns False"
+    },
+    {
+     "id": "H2",
+     "claim": "The flag is read once and cached, so the reload without restart is never seen",
+     "status": "supported",
+     "because": "lookups without an explicit env go through _from_process_env, which is wrapped in lru_cache, so the first value is kept for the life of the process"
+    },
+    {
+     "id": "H3",
+     "claim": "The email sending failures caused retries that re-sent queued marketing emails",
+     "status": "ruled_out",
+     "because": "the marketing email after the switch is newly queued for a new order (C-8301, order 91), not a retry of an earlier send"
+    }
+   ],
+   "evidence": [],
+   "tool": "run_tests",
+   "args": {}
+  },
+  {
+   "thought": "All tests pass.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The flag value 'off' is not parsed as false",
+     "status": "ruled_out",
+     "because": "_parse puts 'off' in FALSE and returns False"
+    },
+    {
+     "id": "H2",
+     "claim": "The flag is read once and cached, so the reload without restart is never seen",
+     "status": "supported",
+     "because": "lookups without an explicit env go through _from_process_env, which is wrapped in lru_cache, so the first value is kept for the life of the process"
+    },
+    {
+     "id": "H3",
+     "claim": "The email sending failures caused retries that re-sent queued marketing emails",
+     "status": "ruled_out",
+     "because": "the marketing email after the switch is newly queued for a new order (C-8301, order 91), not a retry of an earlier send"
+    }
+   ],
+   "evidence": [],
+   "tool": "finish",
+   "args": {
+    "root_cause": "flags.is_enabled sends process-level lookups (no explicit env) through _from_process_env, which is wrapped in functools.lru_cache. The first value ('on') is cached for the life of the process, so the ops switch to 'off' with a reload but no restart never took effect. The parser handles 'off' correctly, and the email failures are unrelated.",
+    "summary": "Removed the lru_cache so the flag is read from the environment on each lookup; added a test that flips the process environment."
+   }
+  }
+ ]
+}

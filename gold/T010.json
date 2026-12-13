@@ -1,0 +1,294 @@
+{
+ "task": "T010",
+ "author": "reference",
+ "steps": [
+  {
+   "thought": "Day 1 clean, day 2 a handful flagged, day 3 many flagged, yet the provider has those payments. Growth with volume suggests the fetch, not the orders. Compare the reconciliation lines across days.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Reconciliation runs before late payments settle (timing)",
+     "status": "open"
+    },
+    {
+     "id": "H2",
+     "claim": "Reconciliation does not fetch all of the provider's charges",
+     "status": "open"
+    },
+    {
+     "id": "H3",
+     "claim": "Provider list API rate limiting truncates the fetch",
+     "status": "open"
+    }
+   ],
+   "evidence": [],
+   "tool": "grep",
+   "args": {
+    "pattern": "orderdesk.reconcile|reconciliation day|rate limit",
+    "path": "logs/app.log"
+   }
+  },
+  {
+   "thought": "provider_charges is 100 on day 2 and day 3 although paid orders went from 103 to 262, and the missing ones always start at order-101: the fetch stops after the first 100 charges. That is not timing. Day 2 says '2 pages' but still 100 charges, so the second page added nothing new. Read the fetch.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Reconciliation runs before late payments settle (timing)",
+     "status": "ruled_out",
+     "because": "day 3 is missing 162 orders, every one from order-101 on; late settlement would miss the newest orders, not everything after the first 100"
+    },
+    {
+     "id": "H2",
+     "claim": "Reconciliation does not fetch all of the provider's charges",
+     "status": "supported",
+     "because": "provider_charges is exactly 100 on both day 2 and day 3 while paid orders grow from 103 to 262"
+    },
+    {
+     "id": "H3",
+     "claim": "Provider list API rate limiting truncates the fetch",
+     "status": "open"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "logs/app.log",
+     "line": 1012,
+     "quote": "paid_orders=103 provider_charges=100 paid_but_not_charged=3"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 2540,
+     "quote": "paid_orders=262 provider_charges=100 paid_but_not_charged=162"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 1011,
+     "quote": "fetched 100 charges from provider in 2 pages"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 1013,
+     "quote": "(first: order-101, order-102, order-103)"
+    }
+   ],
+   "tool": "read_file",
+   "args": {
+    "path": "orderdesk/reconcile.py",
+    "start": 1,
+    "end": 40
+   }
+  },
+  {
+   "thought": "The module docstring says the cursor parameter is starting_after, but the code sends params['after']. Check the provider's documented API to be sure which name it accepts and what it does with an unknown one.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Reconciliation runs before late payments settle (timing)",
+     "status": "ruled_out",
+     "because": "day 3 is missing 162 orders, every one from order-101 on; late settlement would miss the newest orders, not everything after the first 100"
+    },
+    {
+     "id": "H2",
+     "claim": "Reconciliation does not fetch all of the provider's charges",
+     "status": "supported",
+     "because": "provider_charges is exactly 100 on both day 2 and day 3 while paid orders grow from 103 to 262"
+    },
+    {
+     "id": "H3",
+     "claim": "Provider list API rate limiting truncates the fetch",
+     "status": "open"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/reconcile.py",
+     "line": 4,
+     "quote": "GET /v1/charges?limit=<n>&starting_after=<charge id>"
+    },
+    {
+     "path": "orderdesk/reconcile.py",
+     "line": 25,
+     "quote": "params[\"after\"] = after"
+    }
+   ],
+   "tool": "read_file",
+   "args": {
+    "path": "tests/fake_provider.py",
+    "start": 13,
+    "end": 49
+   }
+  },
+  {
+   "thought": "Unknown parameters are ignored, so the second request returns the first page again; nothing is new, so the loop breaks with 100 charges. The finance note about a raised rate limit is unrelated: there is no error, just a repeated page. Raising PAGE_SIZE would not help either; the provider caps limit at 100. Fix the parameter name.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Reconciliation runs before late payments settle (timing)",
+     "status": "ruled_out",
+     "because": "day 3 is missing 162 orders, every one from order-101 on; late settlement would miss the newest orders, not everything after the first 100"
+    },
+    {
+     "id": "H2",
+     "claim": "Reconciliation does not fetch all of the provider's charges",
+     "status": "supported",
+     "because": "'after' is not a provider parameter; unknown parameters are ignored, so page 2 repeats page 1 and the loop stops at 100 charges"
+    },
+    {
+     "id": "H3",
+     "claim": "Provider list API rate limiting truncates the fetch",
+     "status": "ruled_out",
+     "because": "no 429 or rate-limit error appears in the fetch; the provider silently ignores the unknown 'after' parameter and returns the first page again, and the 'no new ids' guard stops the loop"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "tests/fake_provider.py",
+     "line": 15,
+     "quote": "Unknown parameters are ignored."
+    },
+    {
+     "path": "tests/fake_provider.py",
+     "line": 43,
+     "quote": "limit = max(1, min(100, int(q.get(\"limit\", 10))))"
+    },
+    {
+     "path": "tests/fake_provider.py",
+     "line": 45,
+     "quote": "if \"starting_after\" in q:"
+    },
+    {
+     "path": "orderdesk/reconcile.py",
+     "line": 31,
+     "quote": "if not new:"
+    }
+   ],
+   "tool": "edit_file",
+   "args": {
+    "path": "orderdesk/reconcile.py",
+    "old": "            params[\"after\"] = after",
+    "new": "            params[\"starting_after\"] = after"
+   }
+  },
+  {
+   "thought": "The visible reconcile test uses 3 orders, one page, so pagination was never tested. Read it to add a multi-page case.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Reconciliation runs before late payments settle (timing)",
+     "status": "ruled_out",
+     "because": "day 3 is missing 162 orders, every one from order-101 on; late settlement would miss the newest orders, not everything after the first 100"
+    },
+    {
+     "id": "H2",
+     "claim": "Reconciliation does not fetch all of the provider's charges",
+     "status": "supported",
+     "because": "'after' is not a provider parameter; unknown parameters are ignored, so page 2 repeats page 1 and the loop stops at 100 charges"
+    },
+    {
+     "id": "H3",
+     "claim": "Provider list API rate limiting truncates the fetch",
+     "status": "ruled_out",
+     "because": "no 429 or rate-limit error appears in the fetch; the provider silently ignores the unknown 'after' parameter and returns the first page again, and the 'no new ids' guard stops the loop"
+    }
+   ],
+   "evidence": [],
+   "tool": "read_file",
+   "args": {
+    "path": "tests/test_quotes_and_jobs.py",
+    "start": 83,
+    "end": 93
+   }
+  },
+  {
+   "thought": "Regression test: 250 charges at the provider must all be fetched (3 pages).",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Reconciliation runs before late payments settle (timing)",
+     "status": "ruled_out",
+     "because": "day 3 is missing 162 orders, every one from order-101 on; late settlement would miss the newest orders, not everything after the first 100"
+    },
+    {
+     "id": "H2",
+     "claim": "Reconciliation does not fetch all of the provider's charges",
+     "status": "supported",
+     "because": "'after' is not a provider parameter; unknown parameters are ignored, so page 2 repeats page 1 and the loop stops at 100 charges"
+    },
+    {
+     "id": "H3",
+     "claim": "Provider list API rate limiting truncates the fetch",
+     "status": "ruled_out",
+     "because": "no 429 or rate-limit error appears in the fetch; the provider silently ignores the unknown 'after' parameter and returns the first page again, and the 'no new ids' guard stops the loop"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "tests/test_quotes_and_jobs.py",
+     "line": 93,
+     "quote": "assert reconcile(service.store, s) == ([], [])"
+    }
+   ],
+   "tool": "edit_file",
+   "args": {
+    "path": "tests/test_quotes_and_jobs.py",
+    "old": "        assert reconcile(service.store, s) == ([], [])\n",
+    "new": "        assert reconcile(service.store, s) == ([], [])\n\n\ndef test_fetch_all_charges_follows_pages():\n    from orderdesk.reconcile import fetch_all_charges\n    from orderdesk.settings import PaymentSettings\n    with FakeProvider() as p:\n        for i in range(1, 251):\n            p.charges[f\"k{i}\"] = {\"id\": f\"ch_{i}\", \"reference\": f\"order-{i}\"}\n        s = PaymentSettings(url=p.url, timeout=1.0)\n        assert len(fetch_all_charges(s)) == 250\n"
+   }
+  },
+  {
+   "thought": "Verify.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Reconciliation runs before late payments settle (timing)",
+     "status": "ruled_out",
+     "because": "day 3 is missing 162 orders, every one from order-101 on; late settlement would miss the newest orders, not everything after the first 100"
+    },
+    {
+     "id": "H2",
+     "claim": "Reconciliation does not fetch all of the provider's charges",
+     "status": "supported",
+     "because": "'after' is not a provider parameter; unknown parameters are ignored, so page 2 repeats page 1 and the loop stops at 100 charges"
+    },
+    {
+     "id": "H3",
+     "claim": "Provider list API rate limiting truncates the fetch",
+     "status": "ruled_out",
+     "because": "no 429 or rate-limit error appears in the fetch; the provider silently ignores the unknown 'after' parameter and returns the first page again, and the 'no new ids' guard stops the loop"
+    }
+   ],
+   "evidence": [],
+   "tool": "run_tests",
+   "args": {}
+  },
+  {
+   "thought": "All tests pass.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "Reconciliation runs before late payments settle (timing)",
+     "status": "ruled_out",
+     "because": "day 3 is missing 162 orders, every one from order-101 on; late settlement would miss the newest orders, not everything after the first 100"
+    },
+    {
+     "id": "H2",
+     "claim": "Reconciliation does not fetch all of the provider's charges",
+     "status": "supported",
+     "because": "'after' is not a provider parameter; unknown parameters are ignored, so page 2 repeats page 1 and the loop stops at 100 charges"
+    },
+    {
+     "id": "H3",
+     "claim": "Provider list API rate limiting truncates the fetch",
+     "status": "ruled_out",
+     "because": "no 429 or rate-limit error appears in the fetch; the provider silently ignores the unknown 'after' parameter and returns the first page again, and the 'no new ids' guard stops the loop"
+    }
+   ],
+   "evidence": [],
+   "tool": "finish",
+   "args": {
+    "root_cause": "fetch_all_charges requests the next page with the parameter 'after', but the provider's API uses 'starting_after' and ignores unknown parameters. The second request returns the first page again, the 'no new ids' guard ends the loop, and reconciliation only ever sees the first 100 charges. Invisible on day 1 (58 orders); from day 2 every paid order after the 100th is flagged. Not timing and not the rate limit.",
+    "summary": "Use starting_after; added a test with 250 charges across 3 pages. Finance should not contact the flagged customers: rerun reconciliation with the fix first."
+   }
+  }
+ ]
+}

@@ -1,0 +1,283 @@
+{
+ "task": "T002",
+ "author": "reference",
+ "steps": [
+  {
+   "thought": "Checkout says out of stock, the warehouse says 6 units and none sold. Something consumed the available count without a sale. Start from the failed checkout and every SKU-KB event before it.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The stock count was wrong from the start (data or sync problem with the warehouse)",
+     "status": "open"
+    },
+    {
+     "id": "H2",
+     "claim": "Earlier orders reserved SKU-KB units that were never released",
+     "status": "open"
+    }
+   ],
+   "evidence": [],
+   "tool": "grep",
+   "args": {
+    "pattern": "SKU-KB",
+    "path": "logs/app.log"
+   }
+  },
+  {
+   "thought": "The day starts at available=6. Three customers each reserved 2 units with coupon DIWALI25 (6 -> 4 -> 2 -> 0), then C-3200 found 0 available, while reconciliation counts 0 orders with SKU-KB. The ticket mentions an old coupon, so check what happened to those three orders.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The stock count was wrong from the start (data or sync problem with the warehouse)",
+     "status": "ruled_out",
+     "because": "the day starts with available=6 for SKU-KB, matching the warehouse"
+    },
+    {
+     "id": "H2",
+     "claim": "Earlier orders reserved SKU-KB units that were never released",
+     "status": "supported",
+     "because": "three orders each reserved 2 units, taking available from 6 to 0, and none of them appears as placed"
+    },
+    {
+     "id": "H3",
+     "claim": "The coupon orders were rejected after reserving, and the rejection path does not release the reservation",
+     "status": "open"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "logs/app.log",
+     "line": 1,
+     "quote": "stock check sku=SKU-KB available=6"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 225,
+     "quote": "reserved sku=SKU-KB qty=2 available=4"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 231,
+     "quote": "reserved sku=SKU-KB qty=2 available=0"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 451,
+     "quote": "out of stock sku=SKU-KB requested=1 available=0"
+    },
+    {
+     "path": "logs/app.log",
+     "line": 453,
+     "quote": "orders_with_sku=0 units_sold=0 warehouse_count=6"
+    }
+   ],
+   "tool": "grep",
+   "args": {
+    "pattern": "order rejected",
+    "path": "logs/app.log"
+   }
+  },
+  {
+   "thought": "All three were rejected for an unknown coupon right after reserving, and no release follows. Read place_order to see the order of operations.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The stock count was wrong from the start (data or sync problem with the warehouse)",
+     "status": "ruled_out",
+     "because": "the day starts with available=6 for SKU-KB, matching the warehouse"
+    },
+    {
+     "id": "H2",
+     "claim": "Earlier orders reserved SKU-KB units that were never released",
+     "status": "supported",
+     "because": "three orders each reserved 2 units, taking available from 6 to 0, and none of them appears as placed"
+    },
+    {
+     "id": "H3",
+     "claim": "The coupon orders were rejected after reserving, and the rejection path does not release the reservation",
+     "status": "open"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "logs/app.log",
+     "line": 226,
+     "quote": "order rejected customer=C-3101 reason=unknown coupon DIWALI25"
+    }
+   ],
+   "tool": "read_file",
+   "args": {
+    "path": "orderdesk/orders.py",
+    "start": 14,
+    "end": 31
+   }
+  },
+  {
+   "thought": "place_order reserves all lines, then prices them; the PricingError handler logs and re-raises, so the reservation is kept for an order that never exists. reserve_all is already all-or-nothing, so inventory.py is not at fault. Release in the except branch only: a finally would also release stock for successful orders.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The stock count was wrong from the start (data or sync problem with the warehouse)",
+     "status": "ruled_out",
+     "because": "the day starts with available=6 for SKU-KB, matching the warehouse"
+    },
+    {
+     "id": "H2",
+     "claim": "Earlier orders reserved SKU-KB units that were never released",
+     "status": "supported",
+     "because": "three orders each reserved 2 units, taking available from 6 to 0, and none of them appears as placed"
+    },
+    {
+     "id": "H3",
+     "claim": "The coupon orders were rejected after reserving, and the rejection path does not release the reservation",
+     "status": "supported",
+     "because": "place_order reserves stock, then the PricingError handler logs and re-raises without releasing"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/orders.py",
+     "line": 20,
+     "quote": "self.inventory.reserve_all(lines)"
+    },
+    {
+     "path": "orderdesk/orders.py",
+     "line": 23,
+     "quote": "except PricingError as e:"
+    },
+    {
+     "path": "orderdesk/orders.py",
+     "line": 25,
+     "quote": "raise"
+    }
+   ],
+   "tool": "edit_file",
+   "args": {
+    "path": "orderdesk/orders.py",
+    "old": "        except PricingError as e:\n            log.warning(\"order rejected customer=%s reason=%s\", customer, e)\n            raise",
+    "new": "        except PricingError as e:\n            self.inventory.release_all(lines)\n            log.warning(\"order rejected customer=%s reason=%s\", customer, e)\n            raise"
+   }
+  },
+  {
+   "thought": "Read the existing order tests to add a regression test in the same style.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The stock count was wrong from the start (data or sync problem with the warehouse)",
+     "status": "ruled_out",
+     "because": "the day starts with available=6 for SKU-KB, matching the warehouse"
+    },
+    {
+     "id": "H2",
+     "claim": "Earlier orders reserved SKU-KB units that were never released",
+     "status": "supported",
+     "because": "three orders each reserved 2 units, taking available from 6 to 0, and none of them appears as placed"
+    },
+    {
+     "id": "H3",
+     "claim": "The coupon orders were rejected after reserving, and the rejection path does not release the reservation",
+     "status": "supported",
+     "because": "place_order reserves stock, then the PricingError handler logs and re-raises without releasing"
+    }
+   ],
+   "evidence": [],
+   "tool": "read_file",
+   "args": {
+    "path": "tests/test_visible.py",
+    "start": 38,
+    "end": 47
+   }
+  },
+  {
+   "thought": "Add a test: a rejected coupon order leaves stock unchanged.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The stock count was wrong from the start (data or sync problem with the warehouse)",
+     "status": "ruled_out",
+     "because": "the day starts with available=6 for SKU-KB, matching the warehouse"
+    },
+    {
+     "id": "H2",
+     "claim": "Earlier orders reserved SKU-KB units that were never released",
+     "status": "supported",
+     "because": "three orders each reserved 2 units, taking available from 6 to 0, and none of them appears as placed"
+    },
+    {
+     "id": "H3",
+     "claim": "The coupon orders were rejected after reserving, and the rejection path does not release the reservation",
+     "status": "supported",
+     "because": "place_order reserves stock, then the PricingError handler logs and re-raises without releasing"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "tests/test_visible.py",
+     "line": 47,
+     "quote": "assert service.store.get(order.order_id) is None"
+    }
+   ],
+   "tool": "edit_file",
+   "args": {
+    "path": "tests/test_visible.py",
+    "old": "    assert service.store.get(order.order_id) is None\n",
+    "new": "    assert service.store.get(order.order_id) is None\n\n\ndef test_rejected_order_releases_stock(service, inventory):\n    before = inventory.available(\"SKU-KB\")\n    with pytest.raises(PricingError):\n        service.place_order(\"C-1\", [OrderLine(\"SKU-KB\", 2)], coupon=\"NOT-A-COUPON\")\n    assert inventory.available(\"SKU-KB\") == before\n"
+   }
+  },
+  {
+   "thought": "Verify.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The stock count was wrong from the start (data or sync problem with the warehouse)",
+     "status": "ruled_out",
+     "because": "the day starts with available=6 for SKU-KB, matching the warehouse"
+    },
+    {
+     "id": "H2",
+     "claim": "Earlier orders reserved SKU-KB units that were never released",
+     "status": "supported",
+     "because": "three orders each reserved 2 units, taking available from 6 to 0, and none of them appears as placed"
+    },
+    {
+     "id": "H3",
+     "claim": "The coupon orders were rejected after reserving, and the rejection path does not release the reservation",
+     "status": "supported",
+     "because": "place_order reserves stock, then the PricingError handler logs and re-raises without releasing"
+    }
+   ],
+   "evidence": [],
+   "tool": "run_tests",
+   "args": {}
+  },
+  {
+   "thought": "All tests pass.",
+   "hypotheses": [
+    {
+     "id": "H1",
+     "claim": "The stock count was wrong from the start (data or sync problem with the warehouse)",
+     "status": "ruled_out",
+     "because": "the day starts with available=6 for SKU-KB, matching the warehouse"
+    },
+    {
+     "id": "H2",
+     "claim": "Earlier orders reserved SKU-KB units that were never released",
+     "status": "supported",
+     "because": "three orders each reserved 2 units, taking available from 6 to 0, and none of them appears as placed"
+    },
+    {
+     "id": "H3",
+     "claim": "The coupon orders were rejected after reserving, and the rejection path does not release the reservation",
+     "status": "supported",
+     "because": "place_order reserves stock, then the PricingError handler logs and re-raises without releasing"
+    }
+   ],
+   "evidence": [],
+   "tool": "finish",
+   "args": {
+    "root_cause": "OrderService.place_order reserves stock before pricing; when pricing raises PricingError (the unknown DIWALI25 coupon) the except block re-raises without releasing the reservation. Three rejected orders of 2 units each removed all 6 SKU-KB units, so the next real order saw 0 available.",
+    "summary": "Release the reserved lines in the PricingError handler; added a regression test. Note for ops: the 6 leaked units need restoring in the running system."
+   }
+  }
+ ]
+}
