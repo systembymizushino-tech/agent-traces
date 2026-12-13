@@ -60,3 +60,21 @@ def test_no_alternative_considered_is_caught(t005):
     for s in t["steps"]:
         s["hypotheses"] = [h for h in s["hypotheses"] if h["status"] != "ruled_out"]
     assert "alternative_ruled_out" in failed(t)
+
+
+def test_quoting_the_bug_after_fixing_it_is_grounded(t005):
+    t = copy.deepcopy(t005)
+    t["steps"][-1]["evidence"] = [{"path": "orderdesk/settings.py", "line": 18, "quote": "\"url\": \"ORDERDESK_PAYMENT_URL\","}]
+    assert "evidence_grounded" not in failed(t)
+
+
+def test_quote_on_the_wrong_line_is_caught(t005):
+    t = copy.deepcopy(t005)
+    t["steps"][-1]["evidence"] = [{"path": "orderdesk/settings.py", "line": 19, "quote": "ORDERDESK_PAYMENT_URL"}]
+    assert "evidence_grounded" in failed(t)
+
+
+def test_quoting_your_own_fix_is_grounded(t005):
+    t = copy.deepcopy(t005)
+    t["steps"][-1]["evidence"] = [{"path": "orderdesk/settings.py", "line": 18, "quote": "\"url\": \"ORDERDESK_PAYMENTS_URL\","}]
+    assert "evidence_grounded" not in failed(t)

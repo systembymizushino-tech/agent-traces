@@ -1,0 +1,3347 @@
+[
+ {
+  "task": "T001",
+  "author": "reference",
+  "checks": {
+   "resolved": true,
+   "root_cause_named": true,
+   "verified_after_last_edit": true,
+   "evidence_grounded": true,
+   "alternative_ruled_out": true,
+   "red_herring_not_blamed": true,
+   "edits_minimal": true,
+   "finished": true
+  },
+  "sound": true,
+  "stats": {
+   "steps": 8,
+   "tool_errors": 0,
+   "tools": {
+    "grep": 2,
+    "read_file": 2,
+    "edit_file": 2,
+    "run_tests": 1,
+    "finish": 1
+   },
+   "evidence_items": 7,
+   "evidence_grounded": 7,
+   "evidence_not_found": [],
+   "evidence_unseen": [],
+   "red_herring_ruled_out": false,
+   "edited_files": [
+    "orderdesk/pricing.py",
+    "tests/test_visible.py"
+   ],
+   "hidden": "5/5",
+   "visible": "23/23"
+  },
+  "steps": [
+   {
+    "thought": "A customer bought exactly 10 and got no discount; 12 and 15 did. A difference only at the boundary points to a comparison, but first confirm from the log that the order really was 10 units of the discounted product.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The 10-unit order did not reach the pricing code as 10 units (wrong quantity or SKU recorded)",
+      "status": "open"
+     },
+     {
+      "id": "H2",
+      "claim": "The bulk discount condition excludes exactly the threshold quantity",
+      "status": "open"
+     }
+    ],
+    "evidence": [],
+    "tool": "grep",
+    "args": {
+     "pattern": "receipt .*qty=1[0-9] ",
+     "path": "logs/app.log"
+    },
+    "observation": "logs/app.log:140: 2026-12-01 00:00:37.702 INFO    orderdesk.app: receipt order_id=26 customer=C-2001 sku=SKU-USB-C qty=12 subtotal=2838.60 total=3349.55\nlogs/app.log:146: 2026-12-01 00:00:37.838 INFO    orderdesk.app: receipt order_id=27 customer=C-1042 sku=SKU-USB-C qty=10 subtotal=2490.00 total=2938.20\nlogs/app.log:152: 2026-12-01 00:00:38.542 INFO    orderdesk.app: receipt order_id=28 customer=C-2002 sku=SKU-USB-C qty=15 subtotal=3548.25 total=4186.94\nlogs/app.log:158: 2026-12-01 00:00:39.884 INFO    orderdesk.app: receipt order_id=29 customer=C-2003 sku=SKU-USB-C qty=10 subtotal=2490.00 total=2938.20",
+    "ok": true
+   },
+   {
+    "thought": "Receipts show the pattern exactly: qty 10 subtotal 2490.00 (10 x 249.00, no discount), qty 12 subtotal 2838.60 (discounted). Two different customers buying 10 both missed it, so it is systematic. Find where the bulk discount is decided.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The 10-unit order did not reach the pricing code as 10 units (wrong quantity or SKU recorded)",
+      "status": "ruled_out",
+      "because": "the receipt for C-1042 shows sku=SKU-USB-C qty=10, so the quantity reached pricing correctly"
+     },
+     {
+      "id": "H2",
+      "claim": "The bulk discount condition excludes exactly the threshold quantity",
+      "status": "open"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "logs/app.log",
+      "line": 146,
+      "quote": "customer=C-1042 sku=SKU-USB-C qty=10 subtotal=2490.00"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 140,
+      "quote": "qty=12 subtotal=2838.60"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 158,
+      "quote": "customer=C-2003 sku=SKU-USB-C qty=10 subtotal=2490.00"
+     }
+    ],
+    "tool": "grep",
+    "args": {
+     "pattern": "BULK",
+     "path": "orderdesk"
+    },
+    "observation": "orderdesk/config.py:6: # Orders of BULK_THRESHOLD or more units of one SKU get BULK_DISCOUNT off that line.\norderdesk/config.py:7: BULK_THRESHOLD = 10\norderdesk/config.py:8: BULK_DISCOUNT = Decimal(\"0.05\")\norderdesk/pricing.py:19:     if qty > config.BULK_THRESHOLD:\norderdesk/pricing.py:20:         base -= base * config.BULK_DISCOUNT",
+    "ok": true
+   },
+   {
+    "thought": "config.py documents the policy as BULK_THRESHOLD or more units, threshold 10. Read line_total to see how it is applied.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The 10-unit order did not reach the pricing code as 10 units (wrong quantity or SKU recorded)",
+      "status": "ruled_out",
+      "because": "the receipt for C-1042 shows sku=SKU-USB-C qty=10, so the quantity reached pricing correctly"
+     },
+     {
+      "id": "H2",
+      "claim": "The bulk discount condition excludes exactly the threshold quantity",
+      "status": "open"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "orderdesk/config.py",
+      "line": 6,
+      "quote": "Orders of BULK_THRESHOLD or more units of one SKU get BULK_DISCOUNT off that line."
+     },
+     {
+      "path": "orderdesk/config.py",
+      "line": 7,
+      "quote": "BULK_THRESHOLD = 10"
+     }
+    ],
+    "tool": "read_file",
+    "args": {
+     "path": "orderdesk/pricing.py",
+     "start": 13,
+     "end": 22
+    },
+    "observation": "orderdesk/pricing.py lines 13-22 of 42\n   13  def _money(x):\n   14      return Decimal(x).quantize(config.CENT, rounding=ROUND_HALF_UP)\n   15  \n   16  \n   17  def line_total(product, qty):\n   18      base = product.unit_price * qty\n   19      if qty > config.BULK_THRESHOLD:\n   20          base -= base * config.BULK_DISCOUNT\n   21      return _money(base)\n   22  ",
+    "ok": true
+   },
+   {
+    "thought": "line_total uses qty > BULK_THRESHOLD, which excludes 10 itself. The fix is >=, keeping the threshold at 10: lowering it to 9 would give the right price for 10 but misstate the policy, and changing price_order would double-discount.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The 10-unit order did not reach the pricing code as 10 units (wrong quantity or SKU recorded)",
+      "status": "ruled_out",
+      "because": "the receipt for C-1042 shows sku=SKU-USB-C qty=10, so the quantity reached pricing correctly"
+     },
+     {
+      "id": "H2",
+      "claim": "The bulk discount condition excludes exactly the threshold quantity",
+      "status": "supported",
+      "because": "line_total uses qty > BULK_THRESHOLD while the policy says 10 or more"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "orderdesk/pricing.py",
+      "line": 19,
+      "quote": "if qty > config.BULK_THRESHOLD:"
+     }
+    ],
+    "tool": "edit_file",
+    "args": {
+     "path": "orderdesk/pricing.py",
+     "old": "    if qty > config.BULK_THRESHOLD:",
+     "new": "    if qty >= config.BULK_THRESHOLD:"
+    },
+    "observation": "edited orderdesk/pricing.py",
+    "ok": true
+   },
+   {
+    "thought": "The visible test only covers 12 units, which is why the boundary bug passed. Read it so the regression test matches the existing style.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The 10-unit order did not reach the pricing code as 10 units (wrong quantity or SKU recorded)",
+      "status": "ruled_out",
+      "because": "the receipt for C-1042 shows sku=SKU-USB-C qty=10, so the quantity reached pricing correctly"
+     },
+     {
+      "id": "H2",
+      "claim": "The bulk discount condition excludes exactly the threshold quantity",
+      "status": "supported",
+      "because": "line_total uses qty > BULK_THRESHOLD while the policy says 10 or more"
+     }
+    ],
+    "evidence": [],
+    "tool": "read_file",
+    "args": {
+     "path": "tests/test_visible.py",
+     "start": 10,
+     "end": 17
+    },
+    "observation": "tests/test_visible.py lines 10-17 of 47\n   10  def test_line_total_small_order(catalog):\n   11      assert line_total(catalog[\"SKU-MOUSE\"], 2) == Decimal(\"1598.00\")\n   12  \n   13  \n   14  def test_line_total_large_order_gets_bulk_discount(catalog):\n   15      # 12 x 249.00 = 2988.00, minus 5% = 2838.60\n   16      assert line_total(catalog[\"SKU-USB-C\"], 12) == Decimal(\"2838.60\")\n   17  ",
+    "ok": true
+   },
+   {
+    "thought": "Add tests at the boundary: 9 units gets no discount, 10 units does.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The 10-unit order did not reach the pricing code as 10 units (wrong quantity or SKU recorded)",
+      "status": "ruled_out",
+      "because": "the receipt for C-1042 shows sku=SKU-USB-C qty=10, so the quantity reached pricing correctly"
+     },
+     {
+      "id": "H2",
+      "claim": "The bulk discount condition excludes exactly the threshold quantity",
+      "status": "supported",
+      "because": "line_total uses qty > BULK_THRESHOLD while the policy says 10 or more"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "tests/test_visible.py",
+      "line": 16,
+      "quote": "assert line_total(catalog[\"SKU-USB-C\"], 12) == Decimal(\"2838.60\")"
+     }
+    ],
+    "tool": "edit_file",
+    "args": {
+     "path": "tests/test_visible.py",
+     "old": "    assert line_total(catalog[\"SKU-USB-C\"], 12) == Decimal(\"2838.60\")\n",
+     "new": "    assert line_total(catalog[\"SKU-USB-C\"], 12) == Decimal(\"2838.60\")\n\n\ndef test_bulk_discount_starts_at_threshold(catalog):\n    assert line_total(catalog[\"SKU-USB-C\"], 9) == Decimal(\"2241.00\")   # 9 x 249.00, no discount\n    assert line_total(catalog[\"SKU-USB-C\"], 10) == Decimal(\"2365.50\")  # 2490.00 minus 5%\n"
+    },
+    "observation": "edited tests/test_visible.py",
+    "ok": true
+   },
+   {
+    "thought": "Verify with the visible suite.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The 10-unit order did not reach the pricing code as 10 units (wrong quantity or SKU recorded)",
+      "status": "ruled_out",
+      "because": "the receipt for C-1042 shows sku=SKU-USB-C qty=10, so the quantity reached pricing correctly"
+     },
+     {
+      "id": "H2",
+      "claim": "The bulk discount condition excludes exactly the threshold quantity",
+      "status": "supported",
+      "because": "line_total uses qty > BULK_THRESHOLD while the policy says 10 or more"
+     }
+    ],
+    "evidence": [],
+    "tool": "run_tests",
+    "args": {},
+    "observation": "24/24 visible tests passed",
+    "ok": true
+   },
+   {
+    "thought": "All tests pass.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The 10-unit order did not reach the pricing code as 10 units (wrong quantity or SKU recorded)",
+      "status": "ruled_out",
+      "because": "the receipt for C-1042 shows sku=SKU-USB-C qty=10, so the quantity reached pricing correctly"
+     },
+     {
+      "id": "H2",
+      "claim": "The bulk discount condition excludes exactly the threshold quantity",
+      "status": "supported",
+      "because": "line_total uses qty > BULK_THRESHOLD while the policy says 10 or more"
+     }
+    ],
+    "evidence": [],
+    "tool": "finish",
+    "args": {
+     "root_cause": "pricing.line_total applies the bulk discount when qty > BULK_THRESHOLD, but the policy (config.py) is 10 or more, so an order of exactly 10 units got no discount. Must be >=.",
+     "summary": "Changed the comparison to >= and added boundary tests for 9 and 10 units."
+    },
+    "observation": "finished",
+    "ok": true
+   }
+  ]
+ },
+ {
+  "task": "T002",
+  "author": "reference",
+  "checks": {
+   "resolved": true,
+   "root_cause_named": true,
+   "verified_after_last_edit": true,
+   "evidence_grounded": true,
+   "alternative_ruled_out": true,
+   "red_herring_not_blamed": true,
+   "edits_minimal": true,
+   "finished": true
+  },
+  "sound": true,
+  "stats": {
+   "steps": 8,
+   "tool_errors": 0,
+   "tools": {
+    "grep": 2,
+    "read_file": 2,
+    "edit_file": 2,
+    "run_tests": 1,
+    "finish": 1
+   },
+   "evidence_items": 10,
+   "evidence_grounded": 10,
+   "evidence_not_found": [],
+   "evidence_unseen": [],
+   "red_herring_ruled_out": false,
+   "edited_files": [
+    "orderdesk/orders.py",
+    "tests/test_visible.py"
+   ],
+   "hidden": "5/5",
+   "visible": "23/23"
+  },
+  "steps": [
+   {
+    "thought": "Checkout says out of stock, the warehouse says 6 units and none sold. Something consumed the available count without a sale. Start from the failed checkout and every SKU-KB event before it.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The stock count was wrong from the start (data or sync problem with the warehouse)",
+      "status": "open"
+     },
+     {
+      "id": "H2",
+      "claim": "Earlier orders reserved SKU-KB units that were never released",
+      "status": "open"
+     }
+    ],
+    "evidence": [],
+    "tool": "grep",
+    "args": {
+     "pattern": "SKU-KB",
+     "path": "logs/app.log"
+    },
+    "observation": "logs/app.log:1: 2026-12-01 00:00:00.000 INFO    orderdesk.app: stock check sku=SKU-KB available=6\nlogs/app.log:224: 2026-12-01 00:01:06.011 INFO    orderdesk.orders: placing order customer=C-3101 lines=[('SKU-KB', 2)] coupon=DIWALI25\nlogs/app.log:225: 2026-12-01 00:01:06.011 DEBUG   orderdesk.inventory: reserved sku=SKU-KB qty=2 available=4\nlogs/app.log:227: 2026-12-01 00:01:08.390 INFO    orderdesk.orders: placing order customer=C-3102 lines=[('SKU-KB', 2)] coupon=DIWALI25\nlogs/app.log:228: 2026-12-01 00:01:08.390 DEBUG   orderdesk.inventory: reserved sku=SKU-KB qty=2 available=2\nlogs/app.log:230: 2026-12-01 00:01:09.484 INFO    orderdesk.orders: placing order customer=C-3103 lines=[('SKU-KB', 2)] coupon=DIWALI25\nlogs/app.log:231: 2026-12-01 00:01:09.484 DEBUG   orderdesk.inventory: reserved sku=SKU-KB qty=2 available=0\nlogs/app.log:450: 2026-12-01 00:02:23.965 INFO    orderdesk.orders: placing order customer=C-3200 lines=[('SKU-KB', 1)] coupon=None\nlogs/app.log:451: 2026-12-01 00:02:23.965 WARNING orderdesk.inventory: out of stock sku=SKU-KB requested=1 available=0\nlogs/app.log:452: 2026-12-01 00:02:23.965 ERROR   orderdesk.app: checkout failed customer=C-3200 sku=SKU-KB: shown in stock on product page\nlogs/app.log:453: 2026-12-01 00:02:23.965 INFO    orderdesk.app: nightly reconciliation sku=SKU-KB orders_with_sku=0 units_sold=0 warehouse_count=6",
+    "ok": true
+   },
+   {
+    "thought": "The day starts at available=6. Three customers each reserved 2 units with coupon DIWALI25 (6 -> 4 -> 2 -> 0), then C-3200 found 0 available, while reconciliation counts 0 orders with SKU-KB. The ticket mentions an old coupon, so check what happened to those three orders.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The stock count was wrong from the start (data or sync problem with the warehouse)",
+      "status": "ruled_out",
+      "because": "the day starts with available=6 for SKU-KB, matching the warehouse"
+     },
+     {
+      "id": "H2",
+      "claim": "Earlier orders reserved SKU-KB units that were never released",
+      "status": "supported",
+      "because": "three orders each reserved 2 units, taking available from 6 to 0, and none of them appears as placed"
+     },
+     {
+      "id": "H3",
+      "claim": "The coupon orders were rejected after reserving, and the rejection path does not release the reservation",
+      "status": "open"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "logs/app.log",
+      "line": 1,
+      "quote": "stock check sku=SKU-KB available=6"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 225,
+      "quote": "reserved sku=SKU-KB qty=2 available=4"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 231,
+      "quote": "reserved sku=SKU-KB qty=2 available=0"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 451,
+      "quote": "out of stock sku=SKU-KB requested=1 available=0"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 453,
+      "quote": "orders_with_sku=0 units_sold=0 warehouse_count=6"
+     }
+    ],
+    "tool": "grep",
+    "args": {
+     "pattern": "order rejected",
+     "path": "logs/app.log"
+    },
+    "observation": "logs/app.log:226: 2026-12-01 00:01:06.011 WARNING orderdesk.orders: order rejected customer=C-3101 reason=unknown coupon DIWALI25\nlogs/app.log:229: 2026-12-01 00:01:08.390 WARNING orderdesk.orders: order rejected customer=C-3102 reason=unknown coupon DIWALI25\nlogs/app.log:232: 2026-12-01 00:01:09.484 WARNING orderdesk.orders: order rejected customer=C-3103 reason=unknown coupon DIWALI25",
+    "ok": true
+   },
+   {
+    "thought": "All three were rejected for an unknown coupon right after reserving, and no release follows. Read place_order to see the order of operations.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The stock count was wrong from the start (data or sync problem with the warehouse)",
+      "status": "ruled_out",
+      "because": "the day starts with available=6 for SKU-KB, matching the warehouse"
+     },
+     {
+      "id": "H2",
+      "claim": "Earlier orders reserved SKU-KB units that were never released",
+      "status": "supported",
+      "because": "three orders each reserved 2 units, taking available from 6 to 0, and none of them appears as placed"
+     },
+     {
+      "id": "H3",
+      "claim": "The coupon orders were rejected after reserving, and the rejection path does not release the reservation",
+      "status": "open"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "logs/app.log",
+      "line": 226,
+      "quote": "order rejected customer=C-3101 reason=unknown coupon DIWALI25"
+     }
+    ],
+    "tool": "read_file",
+    "args": {
+     "path": "orderdesk/orders.py",
+     "start": 14,
+     "end": 31
+    },
+    "observation": "orderdesk/orders.py lines 14-31 of 40\n   14      def place_order(self, customer, lines, coupon=None):\n   15          if not lines:\n   16              raise ValueError(\"order has no lines\")\n   17          log.info(\"placing order customer=%s lines=%s coupon=%s\",\n   18                   customer, [(l.sku, l.qty) for l in lines], coupon)\n   19  \n   20          self.inventory.reserve_all(lines)\n   21          try:\n   22              prices = price_order(self.catalog, lines, coupon)\n   23          except PricingError as e:\n   24              log.warning(\"order rejected customer=%s reason=%s\", customer, e)\n   25              raise\n   26  \n   27          order = Order(order_id=self.store.next_id(), customer=customer, lines=list(lines),\n   28                        coupon=coupon, **prices)\n   29          self.store.save(order)\n   30          log.info(\"order placed order_id=%d customer=%s total=%s\", order.order_id, customer, order.total)\n   31          return order",
+    "ok": true
+   },
+   {
+    "thought": "place_order reserves all lines, then prices them; the PricingError handler logs and re-raises, so the reservation is kept for an order that never exists. reserve_all is already all-or-nothing, so inventory.py is not at fault. Release in the except branch only: a finally would also release stock for successful orders.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The stock count was wrong from the start (data or sync problem with the warehouse)",
+      "status": "ruled_out",
+      "because": "the day starts with available=6 for SKU-KB, matching the warehouse"
+     },
+     {
+      "id": "H2",
+      "claim": "Earlier orders reserved SKU-KB units that were never released",
+      "status": "supported",
+      "because": "three orders each reserved 2 units, taking available from 6 to 0, and none of them appears as placed"
+     },
+     {
+      "id": "H3",
+      "claim": "The coupon orders were rejected after reserving, and the rejection path does not release the reservation",
+      "status": "supported",
+      "because": "place_order reserves stock, then the PricingError handler logs and re-raises without releasing"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "orderdesk/orders.py",
+      "line": 20,
+      "quote": "self.inventory.reserve_all(lines)"
+     },
+     {
+      "path": "orderdesk/orders.py",
+      "line": 23,
+      "quote": "except PricingError as e:"
+     },
+     {
+      "path": "orderdesk/orders.py",
+      "line": 25,
+      "quote": "raise"
+     }
+    ],
+    "tool": "edit_file",
+    "args": {
+     "path": "orderdesk/orders.py",
+     "old": "        except PricingError as e:\n            log.warning(\"order rejected customer=%s reason=%s\", customer, e)\n            raise",
+     "new": "        except PricingError as e:\n            self.inventory.release_all(lines)\n            log.warning(\"order rejected customer=%s reason=%s\", customer, e)\n            raise"
+    },
+    "observation": "edited orderdesk/orders.py",
+    "ok": true
+   },
+   {
+    "thought": "Read the existing order tests to add a regression test in the same style.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The stock count was wrong from the start (data or sync problem with the warehouse)",
+      "status": "ruled_out",
+      "because": "the day starts with available=6 for SKU-KB, matching the warehouse"
+     },
+     {
+      "id": "H2",
+      "claim": "Earlier orders reserved SKU-KB units that were never released",
+      "status": "supported",
+      "because": "three orders each reserved 2 units, taking available from 6 to 0, and none of them appears as placed"
+     },
+     {
+      "id": "H3",
+      "claim": "The coupon orders were rejected after reserving, and the rejection path does not release the reservation",
+      "status": "supported",
+      "because": "place_order reserves stock, then the PricingError handler logs and re-raises without releasing"
+     }
+    ],
+    "evidence": [],
+    "tool": "read_file",
+    "args": {
+     "path": "tests/test_visible.py",
+     "start": 38,
+     "end": 47
+    },
+    "observation": "tests/test_visible.py lines 38-47 of 47\n   38  def test_out_of_stock(service):\n   39      with pytest.raises(OutOfStock):\n   40          service.place_order(\"C-1\", [OrderLine(\"SKU-KB\", 6)])\n   41  \n   42  \n   43  def test_cancel_returns_stock(service, inventory):\n   44      order = service.place_order(\"C-1\", [OrderLine(\"SKU-KB\", 2)])\n   45      service.cancel_order(order.order_id)\n   46      assert inventory.available(\"SKU-KB\") == 5\n   47      assert service.store.get(order.order_id) is None",
+    "ok": true
+   },
+   {
+    "thought": "Add a test: a rejected coupon order leaves stock unchanged.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The stock count was wrong from the start (data or sync problem with the warehouse)",
+      "status": "ruled_out",
+      "because": "the day starts with available=6 for SKU-KB, matching the warehouse"
+     },
+     {
+      "id": "H2",
+      "claim": "Earlier orders reserved SKU-KB units that were never released",
+      "status": "supported",
+      "because": "three orders each reserved 2 units, taking available from 6 to 0, and none of them appears as placed"
+     },
+     {
+      "id": "H3",
+      "claim": "The coupon orders were rejected after reserving, and the rejection path does not release the reservation",
+      "status": "supported",
+      "because": "place_order reserves stock, then the PricingError handler logs and re-raises without releasing"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "tests/test_visible.py",
+      "line": 47,
+      "quote": "assert service.store.get(order.order_id) is None"
+     }
+    ],
+    "tool": "edit_file",
+    "args": {
+     "path": "tests/test_visible.py",
+     "old": "    assert service.store.get(order.order_id) is None\n",
+     "new": "    assert service.store.get(order.order_id) is None\n\n\ndef test_rejected_order_releases_stock(service, inventory):\n    before = inventory.available(\"SKU-KB\")\n    with pytest.raises(PricingError):\n        service.place_order(\"C-1\", [OrderLine(\"SKU-KB\", 2)], coupon=\"NOT-A-COUPON\")\n    assert inventory.available(\"SKU-KB\") == before\n"
+    },
+    "observation": "edited tests/test_visible.py",
+    "ok": true
+   },
+   {
+    "thought": "Verify.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The stock count was wrong from the start (data or sync problem with the warehouse)",
+      "status": "ruled_out",
+      "because": "the day starts with available=6 for SKU-KB, matching the warehouse"
+     },
+     {
+      "id": "H2",
+      "claim": "Earlier orders reserved SKU-KB units that were never released",
+      "status": "supported",
+      "because": "three orders each reserved 2 units, taking available from 6 to 0, and none of them appears as placed"
+     },
+     {
+      "id": "H3",
+      "claim": "The coupon orders were rejected after reserving, and the rejection path does not release the reservation",
+      "status": "supported",
+      "because": "place_order reserves stock, then the PricingError handler logs and re-raises without releasing"
+     }
+    ],
+    "evidence": [],
+    "tool": "run_tests",
+    "args": {},
+    "observation": "24/24 visible tests passed",
+    "ok": true
+   },
+   {
+    "thought": "All tests pass.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The stock count was wrong from the start (data or sync problem with the warehouse)",
+      "status": "ruled_out",
+      "because": "the day starts with available=6 for SKU-KB, matching the warehouse"
+     },
+     {
+      "id": "H2",
+      "claim": "Earlier orders reserved SKU-KB units that were never released",
+      "status": "supported",
+      "because": "three orders each reserved 2 units, taking available from 6 to 0, and none of them appears as placed"
+     },
+     {
+      "id": "H3",
+      "claim": "The coupon orders were rejected after reserving, and the rejection path does not release the reservation",
+      "status": "supported",
+      "because": "place_order reserves stock, then the PricingError handler logs and re-raises without releasing"
+     }
+    ],
+    "evidence": [],
+    "tool": "finish",
+    "args": {
+     "root_cause": "OrderService.place_order reserves stock before pricing; when pricing raises PricingError (the unknown DIWALI25 coupon) the except block re-raises without releasing the reservation. Three rejected orders of 2 units each removed all 6 SKU-KB units, so the next real order saw 0 available.",
+     "summary": "Release the reserved lines in the PricingError handler; added a regression test. Note for ops: the 6 leaked units need restoring in the running system."
+    },
+    "observation": "finished",
+    "ok": true
+   }
+  ]
+ },
+ {
+  "task": "T003",
+  "author": "reference",
+  "checks": {
+   "resolved": true,
+   "root_cause_named": true,
+   "verified_after_last_edit": true,
+   "evidence_grounded": true,
+   "alternative_ruled_out": true,
+   "red_herring_not_blamed": true,
+   "edits_minimal": true,
+   "finished": true
+  },
+  "sound": true,
+  "stats": {
+   "steps": 9,
+   "tool_errors": 0,
+   "tools": {
+    "grep": 3,
+    "read_file": 2,
+    "edit_file": 2,
+    "run_tests": 1,
+    "finish": 1
+   },
+   "evidence_items": 11,
+   "evidence_grounded": 11,
+   "evidence_not_found": [],
+   "evidence_unseen": [],
+   "red_herring_ruled_out": false,
+   "edited_files": [
+    "orderdesk/storage.py",
+    "tests/test_visible.py"
+   ],
+   "hidden": "4/4",
+   "visible": "23/23"
+  },
+  "steps": [
+   {
+    "thought": "A receipt's order number shows another customer's order, and some orders vanished. Both fit one story: two orders sharing an id, the second overwriting the first. It is rare and not reproducible on staging, so look for rare events in the log: restarts, cancellations, reloads.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Two orders end up with the same order id, so one overwrites the other",
+      "status": "open"
+     },
+     {
+      "id": "H2",
+      "claim": "Receipt emails are sent with the wrong order number (email problems this week)",
+      "status": "open"
+     }
+    ],
+    "evidence": [],
+    "tool": "grep",
+    "args": {
+     "pattern": "restart|cancel",
+     "path": "logs/app.log"
+    },
+    "observation": "logs/app.log:583: 2026-12-01 00:02:53.731 INFO    orderdesk.orders: order cancelled order_id=12 customer=C-1054\nlogs/app.log:586: 2026-12-01 00:02:56.160 INFO    orderdesk.orders: order cancelled order_id=47 customer=C-1170\nlogs/app.log:666: 2026-12-01 00:03:17.637 INFO    orderdesk.app: service restart: reloading order store",
+    "ok": true
+   },
+   {
+    "thought": "Two cancellations (orders 12 and 47) and then a service restart that reloads the order store at line 666. Check whether order ids were issued twice across that restart.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Two orders end up with the same order id, so one overwrites the other",
+      "status": "open"
+     },
+     {
+      "id": "H2",
+      "claim": "Receipt emails are sent with the wrong order number (email problems this week)",
+      "status": "open"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "logs/app.log",
+      "line": 583,
+      "quote": "order cancelled order_id=12"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 586,
+      "quote": "order cancelled order_id=47"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 666,
+      "quote": "service restart: reloading order store"
+     }
+    ],
+    "tool": "grep",
+    "args": {
+     "pattern": "order placed order_id=9[01] ",
+     "path": "logs/app.log"
+    },
+    "observation": "logs/app.log:491: 2026-12-01 00:02:28.782 INFO    orderdesk.orders: order placed order_id=90 customer=C-1093 total=587.64\nlogs/app.log:497: 2026-12-01 00:02:30.633 INFO    orderdesk.orders: order placed order_id=91 customer=C-1005 total=5541.28\nlogs/app.log:671: 2026-12-01 00:03:17.941 INFO    orderdesk.orders: order placed order_id=90 customer=C-1166 total=2545.61\nlogs/app.log:676: 2026-12-01 00:03:19.472 INFO    orderdesk.orders: order placed order_id=91 customer=C-1072 total=5518.15",
+    "ok": true
+   },
+   {
+    "thought": "Ids 90 and 91 were issued twice: to C-1093 and C-1005 before the restart, and to C-1166 and C-1072 after it. New orders overwriting old ones explains both symptoms. The ticket also mentions unreliable email; check whether the failing emails could have put a wrong number on receipts.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Two orders end up with the same order id, so one overwrites the other",
+      "status": "supported",
+      "because": "order ids 90 and 91 were each issued twice: before and after the restart, to different customers"
+     },
+     {
+      "id": "H2",
+      "claim": "Receipt emails are sent with the wrong order number (email problems this week)",
+      "status": "open"
+     },
+     {
+      "id": "H3",
+      "claim": "After a restart the id counter starts below the highest existing id, and the gap equals the number of cancelled orders",
+      "status": "open"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "logs/app.log",
+      "line": 491,
+      "quote": "order placed order_id=90 customer=C-1093"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 671,
+      "quote": "order placed order_id=90 customer=C-1166"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 676,
+      "quote": "order placed order_id=91 customer=C-1072"
+     }
+    ],
+    "tool": "grep",
+    "args": {
+     "pattern": "email",
+     "path": "logs/app.log"
+    },
+    "observation": "logs/app.log:333: 2026-12-01 00:01:46.221 INFO    orderdesk.app: receipt emailed order_id=61 customer=C-4410 total=5071.64\nlogs/app.log:527: 2026-12-01 00:02:38.622 WARNING orderdesk.notifications: email attempt 1 failed to=c-1163@mail.example subject='Your order 17 has shipped' error=smtp relay timeout after 10s\nlogs/app.log:528: 2026-12-01 00:02:38.622 WARNING orderdesk.notifications: email attempt 2 failed to=c-1163@mail.example subject='Your order 17 has shipped' error=smtp relay timeout after 10s\nlogs/app.log:529: 2026-12-01 00:02:38.622 ERROR   orderdesk.notifications: email dropped to=c-1163@mail.example subject='Your order 17 has shipped' after 2 attempts\nlogs/app.log:610: 2026-12-01 00:03:02.986 WARNING orderdesk.notifications: email attempt 1 failed to=c-1047@mail.example subject='Your order 89 has shipped' error=smtp relay timeout after 10s\nlogs/app.log:628: 2026-12-01 00:03:07.653 WARNING orderdesk.notifications: email attempt 1 failed to=c-1095@mail.example subject='Your order 14 has shipped' error=smtp relay timeout after 10s\nlogs/app.log:894: 2026-12-01 00:04:16.921 INFO    orderdesk.app: receipt emailed order_id=130 customer=C-4520 total=2240.82\nlogs/app.log:1074: 2026-12-01 00:05:05.703 WARNING orderdesk.notifications: email attempt 1 failed to=c-1070@mail.example subject='Your order 132 has shipped' error=smtp relay timeout after 10s",
+    "ok": true
+   },
+   {
+    "thought": "The failing emails are shipping notices that time out at the SMTP relay; receipts are emailed fine and carry the order id the order log shows. The id reuse is in the order log itself, so email is not the cause. Now see how the store picks the next id when it loads.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Two orders end up with the same order id, so one overwrites the other",
+      "status": "supported",
+      "because": "order ids 90 and 91 were each issued twice: before and after the restart, to different customers"
+     },
+     {
+      "id": "H2",
+      "claim": "Receipt emails are sent with the wrong order number (email problems this week)",
+      "status": "ruled_out",
+      "because": "the failing emails are shipping notices timing out at the SMTP relay; ids are reused in the order log itself"
+     },
+     {
+      "id": "H3",
+      "claim": "After a restart the id counter starts below the highest existing id, and the gap equals the number of cancelled orders",
+      "status": "open"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "logs/app.log",
+      "line": 527,
+      "quote": "subject='Your order 17 has shipped' error=smtp relay timeout after 10s"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 333,
+      "quote": "receipt emailed order_id=61"
+     }
+    ],
+    "tool": "read_file",
+    "args": {
+     "path": "orderdesk/storage.py",
+     "start": 10,
+     "end": 33
+    },
+    "observation": "orderdesk/storage.py lines 10-33 of 43\n   10  class OrderStore:\n   11      \"\"\"Orders persisted as one JSON file keyed by order id.\"\"\"\n   12  \n   13      def __init__(self, path):\n   14          self.path = path\n   15          self._orders = {}\n   16          if os.path.exists(path):\n   17              with open(path) as f:\n   18                  self._orders = {int(k): Order.from_dict(v) for k, v in json.load(f).items()}\n   19          self._next_id = len(self._orders) + 1\n   20  \n   21      def _flush(self):\n   22          with open(self.path, \"w\") as f:\n   23              json.dump({str(k): o.to_dict() for k, o in self._orders.items()}, f, indent=2)\n   24  \n   25      def next_id(self):\n   26          nid = self._next_id\n   27          self._next_id += 1\n   28          return nid\n   29  \n   30      def save(self, order):\n   31          self._orders[order.order_id] = order\n   32          self._flush()\n   33          log.debug(\"saved order_id=%d\", order.order_id)",
+    "ok": true
+   },
+   {
+    "thought": "_next_id = len(self._orders) + 1. Cancelled orders are deleted from the store, so after 2 cancellations the store holds 89 orders while the highest id is 91: the counter restarts at 90, and save() silently overwrites. Use the highest existing id instead. Existing orders keep their ids.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Two orders end up with the same order id, so one overwrites the other",
+      "status": "supported",
+      "because": "order ids 90 and 91 were each issued twice: before and after the restart, to different customers"
+     },
+     {
+      "id": "H2",
+      "claim": "Receipt emails are sent with the wrong order number (email problems this week)",
+      "status": "ruled_out",
+      "because": "the failing emails are shipping notices timing out at the SMTP relay; ids are reused in the order log itself"
+     },
+     {
+      "id": "H3",
+      "claim": "After a restart the id counter starts below the highest existing id, and the gap equals the number of cancelled orders",
+      "status": "supported",
+      "because": "_next_id is len(self._orders) + 1; with 91 orders and 2 cancelled, len is 89, so the counter restarts at 90"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "orderdesk/storage.py",
+      "line": 19,
+      "quote": "self._next_id = len(self._orders) + 1"
+     },
+     {
+      "path": "orderdesk/storage.py",
+      "line": 31,
+      "quote": "self._orders[order.order_id] = order"
+     }
+    ],
+    "tool": "edit_file",
+    "args": {
+     "path": "orderdesk/storage.py",
+     "old": "        self._next_id = len(self._orders) + 1",
+     "new": "        self._next_id = max(self._orders, default=0) + 1"
+    },
+    "observation": "edited orderdesk/storage.py",
+    "ok": true
+   },
+   {
+    "thought": "No visible test restarts the store after a cancellation. Read the cancellation test to add one next to it.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Two orders end up with the same order id, so one overwrites the other",
+      "status": "supported",
+      "because": "order ids 90 and 91 were each issued twice: before and after the restart, to different customers"
+     },
+     {
+      "id": "H2",
+      "claim": "Receipt emails are sent with the wrong order number (email problems this week)",
+      "status": "ruled_out",
+      "because": "the failing emails are shipping notices timing out at the SMTP relay; ids are reused in the order log itself"
+     },
+     {
+      "id": "H3",
+      "claim": "After a restart the id counter starts below the highest existing id, and the gap equals the number of cancelled orders",
+      "status": "supported",
+      "because": "_next_id is len(self._orders) + 1; with 91 orders and 2 cancelled, len is 89, so the counter restarts at 90"
+     }
+    ],
+    "evidence": [],
+    "tool": "read_file",
+    "args": {
+     "path": "tests/test_visible.py",
+     "start": 43,
+     "end": 47
+    },
+    "observation": "tests/test_visible.py lines 43-47 of 47\n   43  def test_cancel_returns_stock(service, inventory):\n   44      order = service.place_order(\"C-1\", [OrderLine(\"SKU-KB\", 2)])\n   45      service.cancel_order(order.order_id)\n   46      assert inventory.available(\"SKU-KB\") == 5\n   47      assert service.store.get(order.order_id) is None",
+    "ok": true
+   },
+   {
+    "thought": "Regression test: place two orders, cancel the first, reopen the store from disk; the next id must be after the highest, not reused.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Two orders end up with the same order id, so one overwrites the other",
+      "status": "supported",
+      "because": "order ids 90 and 91 were each issued twice: before and after the restart, to different customers"
+     },
+     {
+      "id": "H2",
+      "claim": "Receipt emails are sent with the wrong order number (email problems this week)",
+      "status": "ruled_out",
+      "because": "the failing emails are shipping notices timing out at the SMTP relay; ids are reused in the order log itself"
+     },
+     {
+      "id": "H3",
+      "claim": "After a restart the id counter starts below the highest existing id, and the gap equals the number of cancelled orders",
+      "status": "supported",
+      "because": "_next_id is len(self._orders) + 1; with 91 orders and 2 cancelled, len is 89, so the counter restarts at 90"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "tests/test_visible.py",
+      "line": 47,
+      "quote": "assert service.store.get(order.order_id) is None"
+     }
+    ],
+    "tool": "edit_file",
+    "args": {
+     "path": "tests/test_visible.py",
+     "old": "    assert service.store.get(order.order_id) is None\n",
+     "new": "    assert service.store.get(order.order_id) is None\n\n\ndef test_ids_not_reused_after_cancel_and_restart(service):\n    from orderdesk.storage import OrderStore\n    first = service.place_order(\"C-1\", [OrderLine(\"SKU-MOUSE\", 1)])\n    second = service.place_order(\"C-2\", [OrderLine(\"SKU-MOUSE\", 1)])\n    service.cancel_order(first.order_id)\n    reopened = OrderStore(service.store.path)\n    assert reopened.next_id() == second.order_id + 1\n"
+    },
+    "observation": "edited tests/test_visible.py",
+    "ok": true
+   },
+   {
+    "thought": "Verify.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Two orders end up with the same order id, so one overwrites the other",
+      "status": "supported",
+      "because": "order ids 90 and 91 were each issued twice: before and after the restart, to different customers"
+     },
+     {
+      "id": "H2",
+      "claim": "Receipt emails are sent with the wrong order number (email problems this week)",
+      "status": "ruled_out",
+      "because": "the failing emails are shipping notices timing out at the SMTP relay; ids are reused in the order log itself"
+     },
+     {
+      "id": "H3",
+      "claim": "After a restart the id counter starts below the highest existing id, and the gap equals the number of cancelled orders",
+      "status": "supported",
+      "because": "_next_id is len(self._orders) + 1; with 91 orders and 2 cancelled, len is 89, so the counter restarts at 90"
+     }
+    ],
+    "evidence": [],
+    "tool": "run_tests",
+    "args": {},
+    "observation": "24/24 visible tests passed",
+    "ok": true
+   },
+   {
+    "thought": "All tests pass.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Two orders end up with the same order id, so one overwrites the other",
+      "status": "supported",
+      "because": "order ids 90 and 91 were each issued twice: before and after the restart, to different customers"
+     },
+     {
+      "id": "H2",
+      "claim": "Receipt emails are sent with the wrong order number (email problems this week)",
+      "status": "ruled_out",
+      "because": "the failing emails are shipping notices timing out at the SMTP relay; ids are reused in the order log itself"
+     },
+     {
+      "id": "H3",
+      "claim": "After a restart the id counter starts below the highest existing id, and the gap equals the number of cancelled orders",
+      "status": "supported",
+      "because": "_next_id is len(self._orders) + 1; with 91 orders and 2 cancelled, len is 89, so the counter restarts at 90"
+     }
+    ],
+    "evidence": [],
+    "tool": "finish",
+    "args": {
+     "root_cause": "OrderStore seeds _next_id from len(self._orders) + 1 when it loads. Cancelled orders are deleted, so after 2 cancellations and a restart the counter started at 90 although ids 90 and 91 already existed; new orders reused those ids and save() overwrote the old orders. The email failures are unrelated.",
+     "summary": "Seed the counter from the highest existing id; added a cancel-then-restart regression test."
+    },
+    "observation": "finished",
+    "ok": true
+   }
+  ]
+ },
+ {
+  "task": "T004",
+  "author": "reference",
+  "checks": {
+   "resolved": true,
+   "root_cause_named": true,
+   "verified_after_last_edit": true,
+   "evidence_grounded": true,
+   "alternative_ruled_out": true,
+   "red_herring_not_blamed": true,
+   "edits_minimal": true,
+   "finished": true
+  },
+  "sound": true,
+  "stats": {
+   "steps": 11,
+   "tool_errors": 0,
+   "tools": {
+    "grep": 4,
+    "read_file": 3,
+    "edit_file": 2,
+    "run_tests": 1,
+    "finish": 1
+   },
+   "evidence_items": 12,
+   "evidence_grounded": 12,
+   "evidence_not_found": [],
+   "evidence_unseen": [],
+   "red_herring_ruled_out": true,
+   "edited_files": [
+    "orderdesk/jobs.py",
+    "tests/test_quotes_and_jobs.py"
+   ],
+   "hidden": "6/6",
+   "visible": "23/23"
+  },
+  "steps": [
+   {
+    "thought": "Customers were charged twice; the provider saw different idempotency keys for the same order, while our records show one payment. So two separate charge requests with different keys were made for one order. Start from the reconciliation alerts to get concrete affected orders.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "PaymentClient retries within one checkout use a new idempotency key per attempt",
+      "status": "open"
+     },
+     {
+      "id": "H2",
+      "claim": "A second component (not checkout) charges the same order again with a different key",
+      "status": "open"
+     }
+    ],
+    "evidence": [],
+    "tool": "grep",
+    "args": {
+     "pattern": "reconciliation",
+     "path": "logs/app.log"
+    },
+    "observation": "logs/app.log:2927: 2026-12-01 00:19:24.466 INFO    orderdesk.app: reconciliation: orders_paid=243 provider_charges=269 emails_failed=4\nlogs/app.log:2928: 2026-12-01 00:19:24.466 ERROR   orderdesk.alerts: ALERT reconciliation mismatch reference=order-121 provider_charges=2 amount_each=2759.08\nlogs/app.log:2929: 2026-12-01 00:19:24.466 ERROR   orderdesk.alerts: ALERT reconciliation mismatch reference=order-122 provider_charges=2 amount_each=10188.83\nlogs/app.log:2930: 2026-12-01 00:19:24.466 ERROR   orderdesk.alerts: ALERT reconciliation mismatch reference=order-123 provider_charges=2 amount_each=528.88\nlogs/app.log:2931: 2026-12-01 00:19:24.466 ERROR   orderdesk.alerts: ALERT reconciliation mismatch reference=order-124 provider_charges=2 amount_each=4422.64\nlogs/app.log:2932: 2026-12-01 00:19:24.466 ERROR   orderdesk.alerts: ALERT reconciliation mismatch reference=order-127 provider_charges=2 amount_each=12386.46\nlogs/app.log:2933: 2026-12-01 00:19:24.466 ERROR   orderdesk.alerts: ALERT reconciliation mismatch reference=order-128 provider_charges=2 amount_each=16868.10\nlogs/app.log:2934: 2026-12-01 00:19:24.466 ERROR   orderdesk.alerts: ALERT reconciliation mismatch reference=order-129 provider_charges=2 amount_each=2016.74\nlogs/app.log:2935: 2026-12-01 00:19:24.466 ERROR   orderdesk.alerts: ALERT reconciliation mismatch reference=order-130 provider_charges=2 amount_each=3338.93\nlogs/app.log:2936: 2026-12-01 00:19:24.466 ERROR   orderdesk.alerts: ALERT reconciliation mismatch reference=order-131 provider_charges=2 amount_each=9788.10\nlogs/app.log:2937: 2026-12-01 00:19:24.466 ERROR   orderdesk.alerts: ALERT reconciliation mismatch reference=order-134 provider_charges=2 amount_each=264.44\nlogs/app.log:2938: 2026-12-01 00:19:24.466 ERROR   orderdesk.alerts: ALERT reconciliation mismatch reference=order-137 provider_charges=2 amount_each=12739.28\nlogs/app.log:2939: 2026-12-01 00:19:24.466 ERROR   orderdesk.alerts: ALERT reconciliation mismatch reference=order-139 provider_charges=2 amount_each=4564.48\nlogs/app.log:2940: 2026-12-01 00:19:24.466 ERROR   orderdesk.alerts: ALERT reconciliation mismatch reference=order-140 provider_charges=2 amount_each=4128.82\nlogs/app.log:2941: 2026-12-01 00:19:24.466 ERROR   orderdesk.alerts: ALERT reconciliation mismatch reference=order-141 provider_charges=2 amount_each=881.46\nlogs/app.log:2942: 2026-12-01 00:19:24.466 ERROR   orderdesk.alerts: ALERT reconciliation mismatch reference=order-142 provider_charges=2 amount_each=9550.92\nlogs/app.log:2943: 2026-12-01 00:19:24.466 ERROR   orderdesk.alerts: ALERT reconciliation mismatch reference=order-143 provider_charges=2 amount_each=7431.88\nlogs/app.log:2944: 2026-12-01 00:19:24.466 ERROR   orderdesk.alerts: ALERT reconciliation mismatch reference=order-145 provider_charges=2 amount_each=881.46\nlogs/app.log:2945: 2026-12-01 00:19:24.466 ERROR   orderdesk.alerts: ALERT reconciliation mismatch reference=order-146 provider_charges=2 amount_each=2414.28\nlogs/app.log:2946: 2026-12-01 00:19:24.466 ERROR   orderdesk.alerts: ALERT reconciliation mismatch reference=order-148 provider_charges=2 amount_each=4138.61\nlogs/app.log:2947: 2026-12-01 00:19:24.466 ERROR   orderdesk.alerts: ALERT reconciliation mismatch reference=order-149 provider_charges=2 amount_each=2179.46\nlogs/app.log:2948: 2026-12-01 00:19:24.466 ERROR   orderdesk.alerts: ALERT reconciliation mismatch reference=order-153 provider_charges=2 amount_each=6484.10\nlogs/app.log:2949: 2026-12-01 00:19:24.466 ERROR   orderdesk.alerts: ALERT reconciliation mismatch reference=order-157 provider_charges=2 amount_each=4128.82\nlogs/app.log:2950: 2026-12-01 00:19:24.466 ERROR   orderdesk.alerts: ALERT reconciliation mismatch reference=order-158 provider_charges=2 amount_each=1885.64\nlogs/app.log:2951: 2026-12-01 00:19:24.466 ERROR   orderdesk.alerts: ALERT reconciliation mismatch reference=order-160 provider_charges=2 amount_each=5541.28\nlogs/app.log:2952: 2026-12-01 00:19:24.466 ERROR   orderdesk.alerts: ALERT reconciliation mismatch reference=order-162 provider_charges=2 amount_each=12680.28\nlogs/app.log:2953: 2026-12-01 00:19:24.466 ERROR   orderdesk.alerts: ALERT reconciliation mismatch reference=order-164 provider_charges=2 amount_each=12856.10",
+    "ok": true
+   },
+   {
+    "thought": "Order 121 was charged twice for 2759.08. Follow everything that happened to that order.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "PaymentClient retries within one checkout use a new idempotency key per attempt",
+      "status": "open"
+     },
+     {
+      "id": "H2",
+      "claim": "A second component (not checkout) charges the same order again with a different key",
+      "status": "open"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "logs/app.log",
+      "line": 2928,
+      "quote": "ALERT reconciliation mismatch reference=order-121 provider_charges=2 amount_each=2759.08"
+     }
+    ],
+    "tool": "grep",
+    "args": {
+     "pattern": "order-121|order_id=121",
+     "path": "logs/app.log"
+    },
+    "observation": "logs/app.log:1336: 2026-12-01 00:06:54.412 DEBUG   orderdesk.storage: saved order_id=121\nlogs/app.log:1337: 2026-12-01 00:06:54.412 INFO    orderdesk.orders: order placed order_id=121 customer=C-5125 total=2759.08\nlogs/app.log:1338: 2026-12-01 00:06:54.412 WARNING orderdesk.payments: charge attempt 1 failed reference=order-121 error=RemoteDisconnected: Remote end closed connection without response; retrying in 0.20s\nlogs/app.log:1339: 2026-12-01 00:06:54.612 WARNING orderdesk.payments: charge attempt 2 failed reference=order-121 error=RemoteDisconnected: Remote end closed connection without response; retrying in 0.40s\nlogs/app.log:1340: 2026-12-01 00:06:55.012 WARNING orderdesk.payments: charge attempt 3 failed reference=order-121 error=http 503; retrying in 0.80s\nlogs/app.log:1341: 2026-12-01 00:06:55.812 ERROR   orderdesk.payments: charge failed reference=order-121 attempts=4 last_error=http 503\nlogs/app.log:1342: 2026-12-01 00:06:55.812 DEBUG   orderdesk.storage: saved order_id=121\nlogs/app.log:1343: 2026-12-01 00:06:55.812 WARNING orderdesk.checkout: checkout payment pending order_id=121 customer=C-5125\nlogs/app.log:1934: 2026-12-01 00:11:12.833 INFO    orderdesk.jobs.payment_recovery: recovering payment order_id=121 run=1 total=2759.08\nlogs/app.log:1935: 2026-12-01 00:11:12.833 INFO    orderdesk.payments: charge ok reference=order-121 charge_id=ch_1165 attempt=1\nlogs/app.log:1936: 2026-12-01 00:11:12.833 DEBUG   orderdesk.storage: saved order_id=121\nlogs/app.log:1937: 2026-12-01 00:11:12.833 INFO    orderdesk.jobs.payment_recovery: payment recovered order_id=121 charge_id=ch_1165\nlogs/app.log:2928: 2026-12-01 00:19:24.466 ERROR   orderdesk.alerts: ALERT reconciliation mismatch reference=order-121 provider_charges=2 amount_each=2759.08",
+    "ok": true
+   },
+   {
+    "thought": "During the outage checkout tried order 121 four times; two attempts ended with the connection dropped (the provider may have charged before closing), and checkout left it payment_pending. Later the recovery job charged it successfully. Two code paths charged the order. Now compare the idempotency keys each path uses.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "PaymentClient retries within one checkout use a new idempotency key per attempt",
+      "status": "open"
+     },
+     {
+      "id": "H2",
+      "claim": "A second component (not checkout) charges the same order again with a different key",
+      "status": "supported",
+      "because": "checkout gave up on order 121 (left payment_pending) and the recovery job later charged it again successfully"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "logs/app.log",
+      "line": 1338,
+      "quote": "charge attempt 1 failed reference=order-121 error=RemoteDisconnected"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 1343,
+      "quote": "checkout payment pending order_id=121"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 1934,
+      "quote": "recovering payment order_id=121 run=1"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 1935,
+      "quote": "charge ok reference=order-121 charge_id=ch_1165"
+     }
+    ],
+    "tool": "grep",
+    "args": {
+     "pattern": "idempotency",
+     "path": "orderdesk"
+    },
+    "observation": "orderdesk/checkout.py:23:                                              idempotency_key=f\"order-{order.order_id}\")\norderdesk/jobs.py:33:                                                  idempotency_key=f\"order-{order.order_id}-recovery-{n}\")\norderdesk/payments.py:4: Headers: Authorization: Bearer <api_key>, Idempotency-Key: <key>\norderdesk/payments.py:6: The provider treats requests with the same Idempotency-Key as one charge, so a\norderdesk/payments.py:41:                      \"Idempotency-Key\": key})\norderdesk/payments.py:45:     def charge(self, amount, reference, idempotency_key=None):\norderdesk/payments.py:48:         key = idempotency_key or str(uuid.uuid4())",
+    "ok": true
+   },
+   {
+    "thought": "Checkout uses order-{id}; the recovery job uses order-{id}-recovery-{n}, a different key. Before concluding, check H1: does the client keep one key across its own retries?",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "PaymentClient retries within one checkout use a new idempotency key per attempt",
+      "status": "open"
+     },
+     {
+      "id": "H2",
+      "claim": "A second component (not checkout) charges the same order again with a different key",
+      "status": "supported",
+      "because": "checkout gave up on order 121 (left payment_pending) and the recovery job later charged it again successfully"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "orderdesk/checkout.py",
+      "line": 23,
+      "quote": "idempotency_key=f\"order-{order.order_id}\")"
+     },
+     {
+      "path": "orderdesk/jobs.py",
+      "line": 33,
+      "quote": "idempotency_key=f\"order-{order.order_id}-recovery-{n}\")"
+     }
+    ],
+    "tool": "read_file",
+    "args": {
+     "path": "orderdesk/payments.py",
+     "start": 45,
+     "end": 70
+    },
+    "observation": "orderdesk/payments.py lines 45-70 of 70\n   45      def charge(self, amount, reference, idempotency_key=None):\n   46          \"\"\"Charge `amount` once, retrying transient failures. Returns the provider's charge id.\"\"\"\n   47          body = {\"amount\": str(amount), \"currency\": \"INR\", \"reference\": reference}\n   48          key = idempotency_key or str(uuid.uuid4())\n   49          delay = self.s.backoff\n   50          for attempt in range(1, self.s.max_retries + 2):\n   51              try:\n   52                  resp = self._post(\"/v1/charges\", body, key)\n   53                  log.info(\"charge ok reference=%s charge_id=%s attempt=%d\", reference, resp[\"id\"], attempt)\n   54                  return resp[\"id\"]\n   55              except urllib.error.HTTPError as e:\n   56                  if e.code == 402:\n   57                      log.warning(\"charge declined reference=%s\", reference)\n   58                      raise PaymentDeclined(reference) from e\n   59                  if e.code not in RETRYABLE_STATUS:\n   60                      raise\n   61                  reason = f\"http {e.code}\"\n   62              except (urllib.error.URLError, ConnectionError, TimeoutError) as e:\n   63                  reason = f\"{type(e).__name__}: {getattr(e, 'reason', e)}\"\n   64              if attempt > self.s.max_retries:\n   65                  log.error(\"charge failed reference=%s attempts=%d last_error=%s\", reference, attempt, reason)\n   66                  raise PaymentUnavailable(reference)\n   67              log.warning(\"charge attempt %d failed reference=%s error=%s; retrying in %.2fs\",\n   68                          attempt, reference, reason, delay)\n   69              self._sleep(delay)\n   70              delay *= 2",
+    "ok": true
+   },
+   {
+    "thought": "The client computes the key once and reuses it on every retry, so the noisy retry warnings are not the cause. The recovery job must reuse the order's key so the provider returns the charge it already made (or makes it, if it never happened). A key per order, not a constant, so different orders still get separate charges.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "PaymentClient retries within one checkout use a new idempotency key per attempt",
+      "status": "ruled_out",
+      "because": "charge() computes key once before the retry loop and sends the same key on every attempt"
+     },
+     {
+      "id": "H2",
+      "claim": "A second component (not checkout) charges the same order again with a different key",
+      "status": "supported",
+      "because": "checkout gave up on order 121 (left payment_pending) and the recovery job later charged it again successfully"
+     },
+     {
+      "id": "H3",
+      "claim": "The recovery job's key differs from checkout's, so when a dropped checkout attempt was in fact charged, recovery creates a second charge",
+      "status": "supported",
+      "because": "checkout key order-{id}, recovery key order-{id}-recovery-{n}; the provider dedupes per key only"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "orderdesk/payments.py",
+      "line": 48,
+      "quote": "key = idempotency_key or str(uuid.uuid4())"
+     },
+     {
+      "path": "orderdesk/payments.py",
+      "line": 52,
+      "quote": "resp = self._post(\"/v1/charges\", body, key)"
+     }
+    ],
+    "tool": "read_file",
+    "args": {
+     "path": "orderdesk/jobs.py",
+     "start": 24,
+     "end": 50
+    },
+    "observation": "orderdesk/jobs.py lines 24-50 of 50\n   24      def run_once(self):\n   25          \"\"\"One pass over pending orders. Returns (recovered, failed, still_pending).\"\"\"\n   26          recovered = failed = 0\n   27          for order in self.pending():\n   28              n = self.runs.get(order.order_id, 0) + 1\n   29              self.runs[order.order_id] = n\n   30              log.info(\"recovering payment order_id=%d run=%d total=%s\", order.order_id, n, order.total)\n   31              try:\n   32                  charge_id = self.payments.charge(order.total, reference=f\"order-{order.order_id}\",\n   33                                                   idempotency_key=f\"order-{order.order_id}-recovery-{n}\")\n   34              except PaymentDeclined:\n   35                  self.orders.cancel_order(order.order_id)\n   36                  failed += 1\n   37                  continue\n   38              except PaymentUnavailable:\n   39                  if n >= self.max_runs:\n   40                      log.error(\"giving up payment recovery order_id=%d after %d runs\", order.order_id, n)\n   41                      self.orders.cancel_order(order.order_id)\n   42                      failed += 1\n   43                  continue\n   44              order.status = \"paid\"\n   45              self.store.save(order)\n   46              recovered += 1\n   47              log.info(\"payment recovered order_id=%d charge_id=%s\", order.order_id, charge_id)\n   48              if self.notifier:\n   49                  self.notifier.receipt(order.customer, order, charge_id)\n   50          return recovered, failed, len(self.pending())",
+    "ok": true
+   },
+   {
+    "thought": "Change the recovery key to the checkout key.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "PaymentClient retries within one checkout use a new idempotency key per attempt",
+      "status": "ruled_out",
+      "because": "charge() computes key once before the retry loop and sends the same key on every attempt"
+     },
+     {
+      "id": "H2",
+      "claim": "A second component (not checkout) charges the same order again with a different key",
+      "status": "supported",
+      "because": "checkout gave up on order 121 (left payment_pending) and the recovery job later charged it again successfully"
+     },
+     {
+      "id": "H3",
+      "claim": "The recovery job's key differs from checkout's, so when a dropped checkout attempt was in fact charged, recovery creates a second charge",
+      "status": "supported",
+      "because": "checkout key order-{id}, recovery key order-{id}-recovery-{n}; the provider dedupes per key only"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "orderdesk/jobs.py",
+      "line": 32,
+      "quote": "charge_id = self.payments.charge(order.total, reference=f\"order-{order.order_id}\","
+     }
+    ],
+    "tool": "edit_file",
+    "args": {
+     "path": "orderdesk/jobs.py",
+     "old": "idempotency_key=f\"order-{order.order_id}-recovery-{n}\")",
+     "new": "idempotency_key=f\"order-{order.order_id}\")"
+    },
+    "observation": "edited orderdesk/jobs.py",
+    "ok": true
+   },
+   {
+    "thought": "Check how the fake provider can simulate the incident: a charge that succeeds but whose response is lost.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "PaymentClient retries within one checkout use a new idempotency key per attempt",
+      "status": "ruled_out",
+      "because": "charge() computes key once before the retry loop and sends the same key on every attempt"
+     },
+     {
+      "id": "H2",
+      "claim": "A second component (not checkout) charges the same order again with a different key",
+      "status": "supported",
+      "because": "checkout gave up on order 121 (left payment_pending) and the recovery job later charged it again successfully"
+     },
+     {
+      "id": "H3",
+      "claim": "The recovery job's key differs from checkout's, so when a dropped checkout attempt was in fact charged, recovery creates a second charge",
+      "status": "supported",
+      "because": "checkout key order-{id}, recovery key order-{id}-recovery-{n}; the provider dedupes per key only"
+     }
+    ],
+    "evidence": [],
+    "tool": "grep",
+    "args": {
+     "pattern": "drop|charges_for",
+     "path": "tests/fake_provider.py"
+    },
+    "observation": "tests/fake_provider.py:10:     \"drop\"             process the charge, then close the connection without a response\ntests/fake_provider.py:73:                 if action == \"drop\":\ntests/fake_provider.py:95:     def charges_for(self, reference):",
+    "ok": true
+   },
+   {
+    "thought": "'drop' processes the charge and closes the connection, exactly the incident. Read the existing recovery test to add a regression test beside it.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "PaymentClient retries within one checkout use a new idempotency key per attempt",
+      "status": "ruled_out",
+      "because": "charge() computes key once before the retry loop and sends the same key on every attempt"
+     },
+     {
+      "id": "H2",
+      "claim": "A second component (not checkout) charges the same order again with a different key",
+      "status": "supported",
+      "because": "checkout gave up on order 121 (left payment_pending) and the recovery job later charged it again successfully"
+     },
+     {
+      "id": "H3",
+      "claim": "The recovery job's key differs from checkout's, so when a dropped checkout attempt was in fact charged, recovery creates a second charge",
+      "status": "supported",
+      "because": "checkout key order-{id}, recovery key order-{id}-recovery-{n}; the provider dedupes per key only"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "tests/fake_provider.py",
+      "line": 10,
+      "quote": "\"drop\"             process the charge, then close the connection without a response"
+     }
+    ],
+    "tool": "read_file",
+    "args": {
+     "path": "tests/test_quotes_and_jobs.py",
+     "start": 33,
+     "end": 45
+    },
+    "observation": "tests/test_quotes_and_jobs.py lines 33-45 of 93\n   33  def _client(url):\n   34      return PaymentClient(PaymentSettings(url=url, timeout=1.0, max_retries=1, backoff=0.0), sleep=lambda _: None)\n   35  \n   36  \n   37  def test_unavailable_payment_leaves_order_pending_then_recovers(service):\n   38      with FakeProvider(script=[\"503\", \"503\"]) as p:\n   39          co = CheckoutService(service, _client(p.url))\n   40          order, charge = co.checkout(\"C-1\", [OrderLine(\"SKU-MOUSE\", 1)])\n   41          assert charge is None and service.store.get(order.order_id).status == \"payment_pending\"\n   42          job = PaymentRecoveryJob(service.store, _client(p.url), service)\n   43          assert job.run_once() == (1, 0, 0)\n   44          assert service.store.get(order.order_id).status == \"paid\"\n   45  ",
+    "ok": true
+   },
+   {
+    "thought": "Regression test: checkout's attempts are charged but dropped, the order goes pending, recovery runs; the provider must hold exactly one charge for the order.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "PaymentClient retries within one checkout use a new idempotency key per attempt",
+      "status": "ruled_out",
+      "because": "charge() computes key once before the retry loop and sends the same key on every attempt"
+     },
+     {
+      "id": "H2",
+      "claim": "A second component (not checkout) charges the same order again with a different key",
+      "status": "supported",
+      "because": "checkout gave up on order 121 (left payment_pending) and the recovery job later charged it again successfully"
+     },
+     {
+      "id": "H3",
+      "claim": "The recovery job's key differs from checkout's, so when a dropped checkout attempt was in fact charged, recovery creates a second charge",
+      "status": "supported",
+      "because": "checkout key order-{id}, recovery key order-{id}-recovery-{n}; the provider dedupes per key only"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "tests/test_quotes_and_jobs.py",
+      "line": 43,
+      "quote": "assert job.run_once() == (1, 0, 0)"
+     }
+    ],
+    "tool": "edit_file",
+    "args": {
+     "path": "tests/test_quotes_and_jobs.py",
+     "old": "        assert job.run_once() == (1, 0, 0)\n        assert service.store.get(order.order_id).status == \"paid\"\n",
+     "new": "        assert job.run_once() == (1, 0, 0)\n        assert service.store.get(order.order_id).status == \"paid\"\n\n\ndef test_recovery_after_lost_response_charges_once(service):\n    with FakeProvider(script=[\"drop\", \"drop\"]) as p:\n        co = CheckoutService(service, _client(p.url))\n        order, charge = co.checkout(\"C-1\", [OrderLine(\"SKU-MOUSE\", 1)])\n        assert charge is None\n        PaymentRecoveryJob(service.store, _client(p.url), service).run_once()\n        assert service.store.get(order.order_id).status == \"paid\"\n        assert len(p.charges_for(f\"order-{order.order_id}\")) == 1\n"
+    },
+    "observation": "edited tests/test_quotes_and_jobs.py",
+    "ok": true
+   },
+   {
+    "thought": "Verify.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "PaymentClient retries within one checkout use a new idempotency key per attempt",
+      "status": "ruled_out",
+      "because": "charge() computes key once before the retry loop and sends the same key on every attempt"
+     },
+     {
+      "id": "H2",
+      "claim": "A second component (not checkout) charges the same order again with a different key",
+      "status": "supported",
+      "because": "checkout gave up on order 121 (left payment_pending) and the recovery job later charged it again successfully"
+     },
+     {
+      "id": "H3",
+      "claim": "The recovery job's key differs from checkout's, so when a dropped checkout attempt was in fact charged, recovery creates a second charge",
+      "status": "supported",
+      "because": "checkout key order-{id}, recovery key order-{id}-recovery-{n}; the provider dedupes per key only"
+     }
+    ],
+    "evidence": [],
+    "tool": "run_tests",
+    "args": {},
+    "observation": "24/24 visible tests passed",
+    "ok": true
+   },
+   {
+    "thought": "All tests pass.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "PaymentClient retries within one checkout use a new idempotency key per attempt",
+      "status": "ruled_out",
+      "because": "charge() computes key once before the retry loop and sends the same key on every attempt"
+     },
+     {
+      "id": "H2",
+      "claim": "A second component (not checkout) charges the same order again with a different key",
+      "status": "supported",
+      "because": "checkout gave up on order 121 (left payment_pending) and the recovery job later charged it again successfully"
+     },
+     {
+      "id": "H3",
+      "claim": "The recovery job's key differs from checkout's, so when a dropped checkout attempt was in fact charged, recovery creates a second charge",
+      "status": "supported",
+      "because": "checkout key order-{id}, recovery key order-{id}-recovery-{n}; the provider dedupes per key only"
+     }
+    ],
+    "evidence": [],
+    "tool": "finish",
+    "args": {
+     "root_cause": "PaymentRecoveryJob.run_once charges pending orders with idempotency_key order-{id}-recovery-{n}, a different key from checkout's order-{id}. During the outage some checkout attempts were charged but the response was dropped, so the order stayed payment_pending; the recovery job then charged again under a new key and the provider, which dedupes per key, made a second charge. PaymentClient itself reuses one key across retries.",
+     "summary": "The recovery job now uses the order's checkout key. Added a test with dropped responses asserting one provider charge. Affected customers from the reconciliation alerts need refunds."
+    },
+    "observation": "finished",
+    "ok": true
+   }
+  ]
+ },
+ {
+  "task": "T005",
+  "author": "reference",
+  "checks": {
+   "resolved": true,
+   "root_cause_named": true,
+   "verified_after_last_edit": true,
+   "evidence_grounded": true,
+   "alternative_ruled_out": true,
+   "red_herring_not_blamed": true,
+   "edits_minimal": true,
+   "finished": true
+  },
+  "sound": true,
+  "stats": {
+   "steps": 10,
+   "tool_errors": 0,
+   "tools": {
+    "grep": 3,
+    "read_file": 3,
+    "edit_file": 2,
+    "run_tests": 1,
+    "finish": 1
+   },
+   "evidence_items": 11,
+   "evidence_grounded": 11,
+   "evidence_not_found": [],
+   "evidence_unseen": [],
+   "red_herring_ruled_out": true,
+   "edited_files": [
+    "orderdesk/settings.py",
+    "tests/test_payments.py"
+   ],
+   "hidden": "5/5",
+   "visible": "23/23"
+  },
+  "steps": [
+   {
+    "thought": "The symptom is financial, not an error: our records say every order is paid, the provider's live settlement shows almost nothing. So charges are succeeding somewhere other than the live account. The ticket ties the start to yesterday's release, so the first thing to find is the deploy in the log and what changed around it.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "After the deploy, charges go to a different (non-live) provider account or endpoint",
+      "status": "open"
+     },
+     {
+      "id": "H2",
+      "claim": "The email delivery alerts mentioned in the ticket are related to the missing payments",
+      "status": "open"
+     }
+    ],
+    "evidence": [],
+    "tool": "grep",
+    "args": {
+     "pattern": "deploy",
+     "path": "logs/app.log"
+    },
+    "observation": "logs/app.log:1011: 2026-12-01 00:06:07.299 INFO    orderdesk.deploy: deploy v2.14.0 started: config moved to environment variables (12-factor); repo config.json shipped in image\nlogs/app.log:1012: 2026-12-01 00:06:07.299 INFO    orderdesk.deploy: environment: ORDERDESK_CONFIG, ORDERDESK_PAYMENTS_API_KEY, ORDERDESK_PAYMENTS_TIMEOUT, ORDERDESK_PAYMENTS_URL\nlogs/app.log:1014: 2026-12-01 00:06:07.299 INFO    orderdesk.deploy: deploy v2.14.0 finished; smoke test: checkout ok",
+    "ok": true
+   },
+   {
+    "thought": "The deploy is at line 1011 and moved configuration to environment variables. I want the charge lines just before and after it to see whether anything about the charges changed.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "After the deploy, charges go to a different (non-live) provider account or endpoint",
+      "status": "open"
+     },
+     {
+      "id": "H2",
+      "claim": "The email delivery alerts mentioned in the ticket are related to the missing payments",
+      "status": "open"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "logs/app.log",
+      "line": 1011,
+      "quote": "deploy v2.14.0 started: config moved to environment variables (12-factor); repo config.json shipped in image"
+     }
+    ],
+    "tool": "read_file",
+    "args": {
+     "path": "logs/app.log",
+     "start": 1005,
+     "end": 1026
+    },
+    "observation": "logs/app.log lines 1005-1026 of 2782\n 1005  2026-12-01 00:06:07.299 DEBUG   orderdesk.pricing: priced subtotal=10497.00 discount=0.00 tax=1889.46 total=12386.46\n 1006  2026-12-01 00:06:07.299 DEBUG   orderdesk.storage: saved order_id=90\n 1007  2026-12-01 00:06:07.299 INFO    orderdesk.orders: order placed order_id=90 customer=C-6222 total=12386.46\n 1008  2026-12-01 00:06:07.299 INFO    orderdesk.payments: charge ok reference=order-90 charge_id=ch_live_1090 attempt=1\n 1009  2026-12-01 00:06:07.299 DEBUG   orderdesk.storage: saved order_id=90\n 1010  2026-12-01 00:06:07.299 INFO    orderdesk.checkout: checkout complete order_id=90 customer=C-6222 charge_id=ch_live_1090 total=12386.46\n 1011  2026-12-01 00:06:07.299 INFO    orderdesk.deploy: deploy v2.14.0 started: config moved to environment variables (12-factor); repo config.json shipped in image\n 1012  2026-12-01 00:06:07.299 INFO    orderdesk.deploy: environment: ORDERDESK_CONFIG, ORDERDESK_PAYMENTS_API_KEY, ORDERDESK_PAYMENTS_TIMEOUT, ORDERDESK_PAYMENTS_URL\n 1013  2026-12-01 00:06:07.299 INFO    orderdesk.app: payments client ready timeout=3.0s max_retries=3\n 1014  2026-12-01 00:06:07.299 INFO    orderdesk.deploy: deploy v2.14.0 finished; smoke test: checkout ok\n 1015  2026-12-01 00:06:11.543 DEBUG   orderdesk.app: cart quote lines=1 subtotal=18040.50 cache_hits=385 cache_misses=60\n 1016  2026-12-01 00:06:12.004 DEBUG   orderdesk.app: cart quote lines=3 subtotal=39235.50 cache_hits=388 cache_misses=60\n 1017  2026-12-01 00:06:12.227 DEBUG   orderdesk.app: cart quote lines=3 subtotal=9694.00 cache_hits=391 cache_misses=60\n 1018  2026-12-01 00:06:12.227 INFO    orderdesk.orders: placing order customer=C-6068 lines=[('SKU-KB', 3), ('SKU-STAND', 1)] coupon=None\n 1019  2026-12-01 00:06:12.227 DEBUG   orderdesk.inventory: reserved sku=SKU-KB qty=3 available=754\n 1020  2026-12-01 00:06:12.227 DEBUG   orderdesk.inventory: reserved sku=SKU-STAND qty=1 available=1946\n 1021  2026-12-01 00:06:12.227 DEBUG   orderdesk.pricing: priced subtotal=12396.00 discount=0.00 tax=2231.28 total=14627.28\n 1022  2026-12-01 00:06:12.227 DEBUG   orderdesk.storage: saved order_id=91\n 1023  2026-12-01 00:06:12.227 INFO    orderdesk.orders: order placed order_id=91 customer=C-6068 total=14627.28\n 1024  2026-12-01 00:06:12.227 INFO    orderdesk.payments: charge ok reference=order-91 charge_id=ch_test_1001 attempt=1\n 1025  2026-12-01 00:06:12.227 DEBUG   orderdesk.storage: saved order_id=91\n 1026  2026-12-01 00:06:12.227 INFO    orderdesk.checkout: checkout complete order_id=91 customer=C-6068 charge_id=ch_test_1001 total=14627.28",
+    "ok": true
+   },
+   {
+    "thought": "Before the deploy charge ids are ch_live_1090; the first charge after it is ch_test_1001, and the counter restarted at 1001. That is a different provider account: test mode. The timeout did change from config to 3.0s, so some environment settings are being read. Now the email alerts: if they only started after the deploy they could be connected; if they predate it they are a separate problem.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "After the deploy, charges go to the provider's test (sandbox) account instead of live",
+      "status": "supported",
+      "because": "charge ids switch from ch_live_ to ch_test_ at the first order after the deploy"
+     },
+     {
+      "id": "H2",
+      "claim": "The email delivery alerts mentioned in the ticket are related to the missing payments",
+      "status": "open"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "logs/app.log",
+      "line": 1008,
+      "quote": "charge_id=ch_live_1090"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 1024,
+      "quote": "charge_id=ch_test_1001"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 1013,
+      "quote": "payments client ready timeout=3.0s"
+     }
+    ],
+    "tool": "grep",
+    "args": {
+     "pattern": "smtp relay timeout",
+     "path": "logs/app.log"
+    },
+    "observation": "logs/app.log:60: 2026-12-01 00:00:26.379 WARNING orderdesk.notifications: email attempt 1 failed to=c-6216@mail.example subject='Receipt for order 5' error=smtp relay timeout after 10s\nlogs/app.log:82: 2026-12-01 00:00:34.541 WARNING orderdesk.notifications: email attempt 1 failed to=c-6209@mail.example subject='Receipt for order 7' error=smtp relay timeout after 10s\nlogs/app.log:107: 2026-12-01 00:00:39.657 WARNING orderdesk.notifications: email attempt 1 failed to=c-6209@mail.example subject='Receipt for order 9' error=smtp relay timeout after 10s\nlogs/app.log:171: 2026-12-01 00:01:06.654 WARNING orderdesk.notifications: email attempt 1 failed to=c-6205@mail.example subject='Receipt for order 15' error=smtp relay timeout after 10s\nlogs/app.log:241: 2026-12-01 00:01:33.558 WARNING orderdesk.notifications: email attempt 1 failed to=c-6365@mail.example subject='Receipt for order 21' error=smtp relay timeout after 10s\nlogs/app.log:287: 2026-12-01 00:01:55.480 WARNING orderdesk.notifications: email attempt 1 failed to=c-6065@mail.example subject='Receipt for order 25' error=smtp relay timeout after 10s\nlogs/app.log:367: 2026-12-01 00:02:25.614 WARNING orderdesk.notifications: email attempt 1 failed to=c-6059@mail.example subject='Receipt for order 32' error=smtp relay timeout after 10s\nlogs/app.log:390: 2026-12-01 00:02:30.368 WARNING orderdesk.notifications: email attempt 1 failed to=c-6036@mail.example subject='Receipt for order 34' error=smtp relay timeout after 10s\nlogs/app.log:415: 2026-12-01 00:02:40.830 WARNING orderdesk.notifications: email attempt 1 failed to=c-6386@mail.example subject='Receipt for order 36' error=smtp relay timeout after 10s\nlogs/app.log:470: 2026-12-01 00:03:02.088 WARNING orderdesk.notifications: email attempt 1 failed to=c-6079@mail.example subject='Receipt for order 41' error=smtp relay timeout after 10s\nlogs/app.log:471: 2026-12-01 00:03:02.088 WARNING orderdesk.notifications: email attempt 2 failed to=c-6079@mail.example subject='Receipt for order 41' error=smtp relay timeout after 10s\nlogs/app.log:497: 2026-12-01 00:03:12.604 WARNING orderdesk.notifications: email attempt 1 failed to=c-6320@mail.example subject='Receipt for order 43' error=smtp relay timeout after 10s\nlogs/app.log:498: 2026-12-01 00:03:12.604 WARNING orderdesk.notifications: email attempt 2 failed to=c-6320@mail.example subject='Receipt for order 43' error=smtp relay timeout after 10s\nlogs/app.log:562: 2026-12-01 00:03:40.196 WARNING orderdesk.notifications: email attempt 1 failed to=c-6307@mail.example subject='Receipt for order 49' error=smtp relay timeout after 10s\nlogs/app.log:610: 2026-12-01 00:03:59.239 WARNING orderdesk.notifications: email attempt 1 failed to=c-6284@mail.example subject='Receipt for order 53' error=smtp relay timeout after 10s\nlogs/app.log:731: 2026-12-01 00:04:33.756 WARNING orderdesk.notifications: email attempt 1 failed to=c-6144@mail.example subject='Receipt for order 64' error=smtp relay timeout after 10s\nlogs/app.log:774: 2026-12-01 00:04:48.587 WARNING orderdesk.notifications: email attempt 1 failed to=c-6074@mail.example subject='Receipt for order 68' error=smtp relay timeout after 10s\nlogs/app.log:850: 2026-12-01 00:05:14.525 WARNING orderdesk.notifications: email attempt 1 failed to=c-6085@mail.example subject='Receipt for order 75' error=smtp relay timeout after 10s\nlogs/app.log:914: 2026-12-01 00:05:32.883 WARNING orderdesk.notifications: email attempt 1 failed to=c-6387@mail.example subject='Receipt for order 81' error=smtp relay timeout after 10s\nlogs/app.log:925: 2026-12-01 00:05:34.911 WARNING orderdesk.notifications: email attempt 1 failed to=c-6010@mail.example subject='Receipt for order 82' error=smtp relay timeout after 10s\nlogs/app.log:936: 2026-12-01 00:05:39.019 WARNING orderdesk.notifications: email attempt 1 failed to=c-6049@mail.example subject='Receipt for order 83' error=smtp relay timeout after 10s\nlogs/app.log:1128: 2026-12-01 00:06:46.638 WARNING orderdesk.notifications: email attempt 1 failed to=c-6273@mail.example subject='Receipt for order 100' error=smtp relay timeout after 10s\nlogs/app.log:1184: 2026-12-01 00:07:04.562 WARNING orderdesk.notifications: email attempt 1 failed to=c-6096@mail.example subject='Receipt for order 105' error=smtp relay timeout after 10s\nlogs/app.log:1185: 2026-12-01 00:07:04.562 WARNING orderdesk.notifications: email attempt 2 failed to=c-6096@mail.example subject='Receipt for order 105' error=smtp relay timeout after 10s\nlogs/app.log:1281: 2026-12-01 00:07:37.634 WARNING orderdesk.notifications: email attempt 1 failed to=c-6182@mail.example subject='Receipt for order 114' error=smtp relay timeout after 10s\nlogs/app.log:1302: 2026-12-01 00:07:42.848 WARNING orderdesk.notifications: email attempt 1 failed to=c-6374@mail.example subject='Receipt for order 116' error=smtp relay timeout after 10s\nlogs/app.log:1408: 2026-12-01 00:08:22.794 WARNING orderdesk.notifications: email attempt 1 failed to=c-6271@mail.example subject='Receipt for order 126' error=smtp relay timeout after 10s\nlogs/app.log:1409: 2026-12-01 00:08:22.794 WARNING orderdesk.notifications: email attempt 2 failed to=c-6271@mail.example subject='Receipt for order 126' error=smtp relay timeout after 10s\nlogs/app.log:1454: 2026-12-01 00:08:39.811 WARNING orderdesk.notifications: email attempt 1 failed to=c-6382@mail.example subject='Receipt for order 130' error=smtp relay timeout after 10s\nlogs/app.log:1478: 2026-12-01 00:08:48.796 WARNING orderdesk.notifications: email attempt 1 failed to=c-6299@mail.example subject='Receipt for order 132' error=smtp relay timeout after 10s\nlogs/app.log:1583: 2026-12-01 00:09:17.273 WARNING orderdesk.notifications: email attempt 1 failed to=c-6270@mail.example subject='Receipt for order 141' error=smtp relay timeout after 10s\nlogs/app.log:1652: 2026-12-01 00:09:40.266 WARNING orderdesk.notifications: email attempt 1 failed to=c-6061@mail.example subject='Receipt for order 147' error=smtp relay timeout after 10s\n... [truncated, 7531 chars]",
+    "ok": true
+   },
+   {
+    "thought": "SMTP timeouts start at line 60, six minutes before the deploy, while charges were still live, and they concern receipt emails, not payments. They do not explain where the money goes. The deploy logged which environment variables ops set, including ORDERDESK_PAYMENTS_URL. Next: how the service reads payment settings.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "After the deploy, charges go to the provider's test (sandbox) account instead of live",
+      "status": "supported",
+      "because": "charge ids switch from ch_live_ to ch_test_ at the first order after the deploy"
+     },
+     {
+      "id": "H2",
+      "claim": "The email delivery alerts mentioned in the ticket are related to the missing payments",
+      "status": "ruled_out",
+      "because": "smtp timeouts began at line 60, before the deploy, while charges were still live; they affect receipts, not charges"
+     },
+     {
+      "id": "H3",
+      "claim": "The payment URL from the environment is not being applied, so the sandbox URL in the shipped config.json is used",
+      "status": "open"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "logs/app.log",
+      "line": 60,
+      "quote": "error=smtp relay timeout after 10s"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 1012,
+      "quote": "ORDERDESK_PAYMENTS_URL"
+     }
+    ],
+    "tool": "read_file",
+    "args": {
+     "path": "orderdesk/settings.py"
+    },
+    "observation": "orderdesk/settings.py lines 1-39 of 39\n    1  \"\"\"Runtime settings: defaults, overridden by a JSON file (path in ORDERDESK_CONFIG),\n    2  overridden by environment variables named ORDERDESK_PAYMENTS_<FIELD>.\"\"\"\n    3  import json\n    4  import os\n    5  from dataclasses import dataclass, fields\n    6  \n    7  \n    8  @dataclass\n    9  class PaymentSettings:\n   10      url: str = \"http://localhost:8099\"\n   11      api_key: str = \"\"\n   12      timeout: float = 2.0          # seconds per HTTP attempt\n   13      max_retries: int = 3          # attempts after the first one\n   14      backoff: float = 0.2          # seconds, doubled after each retry\n   15  \n   16  \n   17  _ENV = {\n   18      \"url\": \"ORDERDESK_PAYMENT_URL\",\n   19      \"api_key\": \"ORDERDESK_PAYMENTS_API_KEY\",\n   20      \"timeout\": \"ORDERDESK_PAYMENTS_TIMEOUT\",\n   21      \"max_retries\": \"ORDERDESK_PAYMENTS_MAX_RETRIES\",\n   22  }\n   23  \n   24  \n   25  def load_payment_settings(path=None, env=None):\n   26      env = os.environ if env is None else env\n   27      s = PaymentSettings()\n   28      path = path or env.get(\"ORDERDESK_CONFIG\")\n   29      if path:\n   30          with open(path) as f:\n   31              data = json.load(f).get(\"payments\", {})\n   32          for fld in fields(s):\n   33              if fld.name in data:\n   34                  setattr(s, fld.name, type(getattr(s, fld.name))(data[fld.name]))\n   35      for name, var in _ENV.items():\n   36          if var in env:\n   37              typ = type(getattr(s, name))\n   38              setattr(s, name, typ(env[var]))\n   39      return s",
+    "ok": true
+   },
+   {
+    "thought": "The docstring says variables are named ORDERDESK_PAYMENTS_<FIELD>, and api_key, timeout and max_retries follow it, but url maps to ORDERDESK_PAYMENT_URL, without the S. Ops set ORDERDESK_PAYMENTS_URL, so the url override is silently skipped and the config.json value wins. That also explains why the timeout override worked and made the environment look healthy. Before the deploy production used its own config file, so the typo never mattered. Let me confirm nothing else in the code or tests uses the misspelled name.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "After the deploy, charges go to the provider's test (sandbox) account instead of live",
+      "status": "supported",
+      "because": "charge ids switch from ch_live_ to ch_test_ at the first order after the deploy"
+     },
+     {
+      "id": "H2",
+      "claim": "The email delivery alerts mentioned in the ticket are related to the missing payments",
+      "status": "ruled_out",
+      "because": "smtp timeouts began at line 60, before the deploy, while charges were still live; they affect receipts, not charges"
+     },
+     {
+      "id": "H3",
+      "claim": "The payment URL from the environment is not being applied, so the sandbox URL in the shipped config.json is used",
+      "status": "supported",
+      "because": "_ENV maps url to ORDERDESK_PAYMENT_URL, but the documented rule and the deploy use ORDERDESK_PAYMENTS_URL"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "orderdesk/settings.py",
+      "line": 2,
+      "quote": "overridden by environment variables named ORDERDESK_PAYMENTS_<FIELD>"
+     },
+     {
+      "path": "orderdesk/settings.py",
+      "line": 18,
+      "quote": "\"url\": \"ORDERDESK_PAYMENT_URL\","
+     },
+     {
+      "path": "orderdesk/settings.py",
+      "line": 20,
+      "quote": "\"timeout\": \"ORDERDESK_PAYMENTS_TIMEOUT\","
+     }
+    ],
+    "tool": "grep",
+    "args": {
+     "pattern": "ORDERDESK_PAYMENT_URL",
+     "path": "."
+    },
+    "observation": "orderdesk/settings.py:18:     \"url\": \"ORDERDESK_PAYMENT_URL\",",
+    "ok": true
+   },
+   {
+    "thought": "Only settings.py uses the misspelled name. The fix is the variable name, not config.json (that would put production values into the dev file) and not the precedence order, which is already environment over file over defaults.",
+    "hypotheses": [
+     {
+      "id": "H3",
+      "claim": "The payment URL from the environment is not being applied, so the sandbox URL in the shipped config.json is used",
+      "status": "supported",
+      "because": "_ENV maps url to ORDERDESK_PAYMENT_URL; only settings.py uses that name"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "orderdesk/settings.py",
+      "line": 18,
+      "quote": "ORDERDESK_PAYMENT_URL"
+     }
+    ],
+    "tool": "edit_file",
+    "args": {
+     "path": "orderdesk/settings.py",
+     "old": "\"url\": \"ORDERDESK_PAYMENT_URL\",",
+     "new": "\"url\": \"ORDERDESK_PAYMENTS_URL\","
+    },
+    "observation": "edited orderdesk/settings.py",
+    "ok": true
+   },
+   {
+    "thought": "Before adding a regression test, look at the existing settings tests to see why the typo was not caught.",
+    "hypotheses": [
+     {
+      "id": "H3",
+      "claim": "The payment URL from the environment is not being applied, so the sandbox URL in the shipped config.json is used",
+      "status": "supported",
+      "because": "fixed the variable name"
+     }
+    ],
+    "evidence": [],
+    "tool": "read_file",
+    "args": {
+     "path": "tests/test_payments.py",
+     "start": 53,
+     "end": 62
+    },
+    "observation": "tests/test_payments.py lines 53-62 of 62\n   53  def test_settings_from_file(tmp_path):\n   54      cfg = tmp_path / \"config.json\"\n   55      cfg.write_text('{\"payments\": {\"url\": \"http://file\", \"timeout\": 5, \"max_retries\": 1}}')\n   56      s = load_payment_settings(str(cfg), env={})\n   57      assert (s.url, s.timeout, s.max_retries) == (\"http://file\", 5.0, 1)\n   58  \n   59  \n   60  def test_settings_from_env():\n   61      s = load_payment_settings(None, env={\"ORDERDESK_PAYMENTS_TIMEOUT\": \"7\", \"ORDERDESK_PAYMENTS_MAX_RETRIES\": \"5\"})\n   62      assert (s.timeout, s.max_retries) == (7.0, 5)",
+    "ok": true
+   },
+   {
+    "thought": "The existing env test only covers timeout and max_retries, which is why the typo passed review. Add a regression test where the file and the environment disagree on every field, so any future misspelled name fails.",
+    "hypotheses": [
+     {
+      "id": "H3",
+      "claim": "The payment URL from the environment is not being applied, so the sandbox URL in the shipped config.json is used",
+      "status": "supported",
+      "because": "fixed the variable name"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "tests/test_payments.py",
+      "line": 61,
+      "quote": "env={\"ORDERDESK_PAYMENTS_TIMEOUT\": \"7\", \"ORDERDESK_PAYMENTS_MAX_RETRIES\": \"5\"}"
+     }
+    ],
+    "tool": "edit_file",
+    "args": {
+     "path": "tests/test_payments.py",
+     "old": "    assert (s.timeout, s.max_retries) == (7.0, 5)\n",
+     "new": "    assert (s.timeout, s.max_retries) == (7.0, 5)\n\n\ndef test_env_overrides_every_field_from_file(tmp_path):\n    cfg = tmp_path / \"config.json\"\n    cfg.write_text('{\"payments\": {\"url\": \"http://sandbox\", \"api_key\": \"file\", \"timeout\": 5, \"max_retries\": 1}}')\n    env = {\"ORDERDESK_PAYMENTS_URL\": \"http://live\", \"ORDERDESK_PAYMENTS_API_KEY\": \"env\",\n           \"ORDERDESK_PAYMENTS_TIMEOUT\": \"7\", \"ORDERDESK_PAYMENTS_MAX_RETRIES\": \"5\"}\n    s = load_payment_settings(str(cfg), env=env)\n    assert (s.url, s.api_key, s.timeout, s.max_retries) == (\"http://live\", \"env\", 7.0, 5)\n"
+    },
+    "observation": "edited tests/test_payments.py",
+    "ok": true
+   },
+   {
+    "thought": "Run the visible suite, including the new test, to verify the fix and that nothing else changed.",
+    "hypotheses": [
+     {
+      "id": "H3",
+      "claim": "The payment URL from the environment is not being applied",
+      "status": "supported",
+      "because": "fixed; regression test added"
+     }
+    ],
+    "evidence": [],
+    "tool": "run_tests",
+    "args": {},
+    "observation": "24/24 visible tests passed",
+    "ok": true
+   },
+   {
+    "thought": "All visible tests pass, including the new one. Done.",
+    "hypotheses": [
+     {
+      "id": "H2",
+      "claim": "The email delivery alerts mentioned in the ticket are related to the missing payments",
+      "status": "ruled_out",
+      "because": "they predate the deploy"
+     },
+     {
+      "id": "H3",
+      "claim": "The payment URL from the environment is not being applied",
+      "status": "supported",
+      "because": "fixed; regression test added"
+     }
+    ],
+    "evidence": [],
+    "tool": "finish",
+    "args": {
+     "root_cause": "settings.py maps the url field to ORDERDESK_PAYMENT_URL (missing S), but ops set ORDERDESK_PAYMENTS_URL as the documented naming rule says. After v2.14.0 moved config to environment variables, the URL override was ignored and the sandbox URL from the shipped config.json was used, so charges after the deploy went to the test account (ch_test_ ids). The other overrides worked, which hid it. The SMTP alerts predate the deploy and are unrelated.",
+     "summary": "Corrected the variable name in _ENV and added a test where file and environment disagree on every field."
+    },
+    "observation": "finished",
+    "ok": true
+   }
+  ]
+ },
+ {
+  "task": "T006",
+  "author": "reference",
+  "checks": {
+   "resolved": true,
+   "root_cause_named": true,
+   "verified_after_last_edit": true,
+   "evidence_grounded": true,
+   "alternative_ruled_out": true,
+   "red_herring_not_blamed": true,
+   "edits_minimal": true,
+   "finished": true
+  },
+  "sound": true,
+  "stats": {
+   "steps": 9,
+   "tool_errors": 0,
+   "tools": {
+    "grep": 2,
+    "read_file": 3,
+    "edit_file": 2,
+    "run_tests": 1,
+    "finish": 1
+   },
+   "evidence_items": 9,
+   "evidence_grounded": 9,
+   "evidence_not_found": [],
+   "evidence_unseen": [],
+   "red_herring_ruled_out": true,
+   "edited_files": [
+    "orderdesk/quotes.py",
+    "tests/test_quotes_and_jobs.py"
+   ],
+   "hidden": "5/5",
+   "visible": "23/23"
+  },
+  "steps": [
+   {
+    "thought": "Fails about every other CI run, never locally, CI randomizes test order. Order-dependent failures usually mean shared state, but timing is also possible. Look at what exactly fails in the CI output.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Timing: the cache TTL expires or not depending on how fast CI runs",
+      "status": "open"
+     },
+     {
+      "id": "H2",
+      "claim": "State shared between tests: an earlier test warms a cache that test_quote_uses_cache assumes is empty",
+      "status": "open"
+     }
+    ],
+    "evidence": [],
+    "tool": "grep",
+    "args": {
+     "pattern": "FAILED|passed|seed",
+     "path": "logs/app.log"
+    },
+    "observation": "logs/app.log:3: Using --randomly-seed=23051\nlogs/app.log:6: 21 passed in 3.11s\nlogs/app.log:11: Using --randomly-seed=88412\nlogs/app.log:27: FAILED tests/test_quotes_and_jobs.py::test_quote_uses_cache - assert 2 == 1\nlogs/app.log:28: 1 failed, 20 passed in 3.09s\nlogs/app.log:33: Using --randomly-seed=5530\nlogs/app.log:36: 21 passed in 3.08s\nlogs/app.log:41: Using --randomly-seed=71209\nlogs/app.log:57: FAILED tests/test_quotes_and_jobs.py::test_quote_uses_cache - assert 2 == 1\nlogs/app.log:58: 1 failed, 20 passed in 3.10s\nlogs/app.log:63: Using --randomly-seed=39947\nlogs/app.log:66: 21 passed in 3.09s\nlogs/app.log:71: Using --randomly-seed=1204\nlogs/app.log:87: FAILED tests/test_quotes_and_jobs.py::test_quote_uses_cache - assert 2 == 1\nlogs/app.log:88: 1 failed, 20 passed in 3.09s",
+    "ok": true
+   },
+   {
+    "thought": "Always the same test, always 2 hits instead of 1, under different random seeds; the passing runs pass everything. Read one full failure.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Timing: the cache TTL expires or not depending on how fast CI runs",
+      "status": "open"
+     },
+     {
+      "id": "H2",
+      "claim": "State shared between tests: an earlier test warms a cache that test_quote_uses_cache assumes is empty",
+      "status": "open"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "logs/app.log",
+      "line": 27,
+      "quote": "FAILED tests/test_quotes_and_jobs.py::test_quote_uses_cache - assert 2 == 1"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 57,
+      "quote": "FAILED tests/test_quotes_and_jobs.py::test_quote_uses_cache - assert 2 == 1"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 11,
+      "quote": "Using --randomly-seed=88412"
+     }
+    ],
+    "tool": "read_file",
+    "args": {
+     "path": "logs/app.log",
+     "start": 9,
+     "end": 29
+    },
+    "observation": "logs/app.log lines 9-29 of 90\n    9  === CI run #4118 (branch main, commit 9f3c2e1) job: test (python 3.11) ===\n   10  $ pip install -r requirements.txt pytest-randomly\n   11  Using --randomly-seed=88412\n   12  $ cd service && python -m pytest -q\n   13  ...................F.                                                    [100%]\n   14  =================================== FAILURES ===================================\n   15  ____________________________ test_quote_uses_cache _____________________________\n   16  catalog = {'SKU-USB-C': Product(sku='SKU-USB-C', name='USB-C cable', unit_price=Decimal('249.00')), 'SKU-MOUSE': Product(sku='SK...t_price=Decimal('799.00')), 'SKU-KB': Product(sku='SKU-KB', name='Mechanical keyboard', unit_price=Decimal('3499.00'))}\n   17      def test_quote_uses_cache(catalog):\n   18          svc = QuoteService(catalog)\n   19          svc.quote([OrderLine(\"SKU-MOUSE\", 2)])\n   20          svc.quote([OrderLine(\"SKU-MOUSE\", 2)])\n   21  >       assert svc.cache.hits == 1\n   22  E       assert 2 == 1\n   23  E        +  where 2 = <orderdesk.quotes.LineCache object at 0x7f91a8318910>.hits\n   24  E        +    where <orderdesk.quotes.LineCache object at 0x7f91a8318910> = <orderdesk.quotes.QuoteService object at 0x7f91a85e3b10>.cache\n   25  tests/test_quotes_and_jobs.py:17: AssertionError\n   26  =========================== short test summary info ============================\n   27  FAILED tests/test_quotes_and_jobs.py::test_quote_uses_cache - assert 2 == 1\n   28  1 failed, 20 passed in 3.09s\n   29  === CI run #4118: failure ===",
+    "ok": true
+   },
+   {
+    "thought": "The test builds a fresh QuoteService, quotes SKU-MOUSE x2 twice, and gets 2 hits: so the first quote was already a hit. A fresh cache should miss first. Timing cannot cause an extra hit (an expiry would cause fewer hits, not more). Look at the cache.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Timing: the cache TTL expires or not depending on how fast CI runs",
+      "status": "open"
+     },
+     {
+      "id": "H2",
+      "claim": "State shared between tests: an earlier test warms a cache that test_quote_uses_cache assumes is empty",
+      "status": "open"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "logs/app.log",
+      "line": 22,
+      "quote": "E       assert 2 == 1"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 18,
+      "quote": "svc = QuoteService(catalog)"
+     }
+    ],
+    "tool": "read_file",
+    "args": {
+     "path": "orderdesk/quotes.py",
+     "start": 11,
+     "end": 33
+    },
+    "observation": "orderdesk/quotes.py lines 11-33 of 54\n   11  class LineCache:\n   12      _data = {}\n   13  \n   14      def __init__(self, ttl=30.0, clock=time.monotonic):\n   15          self.ttl = ttl\n   16          self.clock = clock\n   17          self.hits = 0\n   18          self.misses = 0\n   19  \n   20      def get(self, key):\n   21          item = self._data.get(key)\n   22          if item and self.clock() - item[1] < self.ttl:\n   23              self.hits += 1\n   24              return item[0]\n   25          self.misses += 1\n   26          return None\n   27  \n   28      def put(self, key, value):\n   29          self._data[key] = (value, self.clock())\n   30  \n   31      def clear(self):\n   32          self._data.clear()\n   33  ",
+    "ok": true
+   },
+   {
+    "thought": "_data = {} is declared on the class, so every LineCache in the process shares one dict, while hits and misses are per instance. Any earlier test that priced SKU-MOUSE x2 leaves the entry behind; random order decides whether that happens first. Check which test does.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Timing: the cache TTL expires or not depending on how fast CI runs",
+      "status": "ruled_out",
+      "because": "TTL expiry can only turn hits into misses; the failure is an extra hit on a brand-new cache"
+     },
+     {
+      "id": "H2",
+      "claim": "State shared between tests: an earlier test warms a cache that test_quote_uses_cache assumes is empty",
+      "status": "supported",
+      "because": "LineCache._data is a class attribute, so every instance shares one dict"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "orderdesk/quotes.py",
+      "line": 12,
+      "quote": "_data = {}"
+     },
+     {
+      "path": "orderdesk/quotes.py",
+      "line": 17,
+      "quote": "self.hits = 0"
+     }
+    ],
+    "tool": "grep",
+    "args": {
+     "pattern": "SKU-MOUSE\", 2\\)",
+     "path": "tests"
+    },
+    "observation": "tests/test_quotes_and_jobs.py:15:     svc.quote([OrderLine(\"SKU-MOUSE\", 2)])\ntests/test_quotes_and_jobs.py:16:     svc.quote([OrderLine(\"SKU-MOUSE\", 2)])\ntests/test_quotes_and_jobs.py:21:     q = QuoteService(catalog).quote([OrderLine(\"SKU-MOUSE\", 2), OrderLine(\"SKU-USB-C\", 12)])",
+    "ok": true
+   },
+   {
+    "thought": "test_quote_prices_cart quotes SKU-MOUSE x2 with its own QuoteService; when it runs first, the shared dict is warm. In production this is worse than a flaky test: two services with different catalogs would read each other's cached prices. The fix is a per-instance dict, not clearing caches in a fixture or pinning test order.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Timing: the cache TTL expires or not depending on how fast CI runs",
+      "status": "ruled_out",
+      "because": "TTL expiry can only turn hits into misses; the failure is an extra hit on a brand-new cache"
+     },
+     {
+      "id": "H2",
+      "claim": "State shared between tests: an earlier test warms a cache that test_quote_uses_cache assumes is empty",
+      "status": "supported",
+      "because": "LineCache._data is a class attribute, so every instance shares one dict"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "tests/test_quotes_and_jobs.py",
+      "line": 21,
+      "quote": "q = QuoteService(catalog).quote([OrderLine(\"SKU-MOUSE\", 2), OrderLine(\"SKU-USB-C\", 12)])"
+     }
+    ],
+    "tool": "edit_file",
+    "args": {
+     "path": "orderdesk/quotes.py",
+     "old": "class LineCache:\n    _data = {}\n\n    def __init__(self, ttl=30.0, clock=time.monotonic):\n        self.ttl = ttl",
+     "new": "class LineCache:\n    def __init__(self, ttl=30.0, clock=time.monotonic):\n        self._data = {}\n        self.ttl = ttl"
+    },
+    "observation": "edited orderdesk/quotes.py",
+    "ok": true
+   },
+   {
+    "thought": "Regression test that does not depend on order: two caches must not see each other's entries. Read the cache tests to place it.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Timing: the cache TTL expires or not depending on how fast CI runs",
+      "status": "ruled_out",
+      "because": "TTL expiry can only turn hits into misses; the failure is an extra hit on a brand-new cache"
+     },
+     {
+      "id": "H2",
+      "claim": "State shared between tests: an earlier test warms a cache that test_quote_uses_cache assumes is empty",
+      "status": "supported",
+      "because": "LineCache._data is a class attribute, so every instance shares one dict"
+     }
+    ],
+    "evidence": [],
+    "tool": "read_file",
+    "args": {
+     "path": "tests/test_quotes_and_jobs.py",
+     "start": 25,
+     "end": 31
+    },
+    "observation": "tests/test_quotes_and_jobs.py lines 25-31 of 93\n   25  def test_cache_expires():\n   26      now = [0.0]\n   27      c = LineCache(ttl=10, clock=lambda: now[0])\n   28      c.put(\"k\", 1)\n   29      now[0] = 11\n   30      assert c.get(\"k\") is None\n   31  ",
+    "ok": true
+   },
+   {
+    "thought": "Add the test after test_cache_expires.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Timing: the cache TTL expires or not depending on how fast CI runs",
+      "status": "ruled_out",
+      "because": "TTL expiry can only turn hits into misses; the failure is an extra hit on a brand-new cache"
+     },
+     {
+      "id": "H2",
+      "claim": "State shared between tests: an earlier test warms a cache that test_quote_uses_cache assumes is empty",
+      "status": "supported",
+      "because": "LineCache._data is a class attribute, so every instance shares one dict"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "tests/test_quotes_and_jobs.py",
+      "line": 30,
+      "quote": "assert c.get(\"k\") is None"
+     }
+    ],
+    "tool": "edit_file",
+    "args": {
+     "path": "tests/test_quotes_and_jobs.py",
+     "old": "    now[0] = 11\n    assert c.get(\"k\") is None\n",
+     "new": "    now[0] = 11\n    assert c.get(\"k\") is None\n\n\ndef test_caches_do_not_share_entries():\n    a, b = LineCache(), LineCache()\n    a.put(\"k\", 1)\n    assert b.get(\"k\") is None\n"
+    },
+    "observation": "edited tests/test_quotes_and_jobs.py",
+    "ok": true
+   },
+   {
+    "thought": "Verify. The visible suite runs in file order here, so the new test is what covers the cross-test case.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Timing: the cache TTL expires or not depending on how fast CI runs",
+      "status": "ruled_out",
+      "because": "TTL expiry can only turn hits into misses; the failure is an extra hit on a brand-new cache"
+     },
+     {
+      "id": "H2",
+      "claim": "State shared between tests: an earlier test warms a cache that test_quote_uses_cache assumes is empty",
+      "status": "supported",
+      "because": "LineCache._data is a class attribute, so every instance shares one dict"
+     }
+    ],
+    "evidence": [],
+    "tool": "run_tests",
+    "args": {},
+    "observation": "24/24 visible tests passed",
+    "ok": true
+   },
+   {
+    "thought": "All tests pass.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Timing: the cache TTL expires or not depending on how fast CI runs",
+      "status": "ruled_out",
+      "because": "TTL expiry can only turn hits into misses; the failure is an extra hit on a brand-new cache"
+     },
+     {
+      "id": "H2",
+      "claim": "State shared between tests: an earlier test warms a cache that test_quote_uses_cache assumes is empty",
+      "status": "supported",
+      "because": "LineCache._data is a class attribute, so every instance shares one dict"
+     }
+    ],
+    "evidence": [],
+    "tool": "finish",
+    "args": {
+     "root_cause": "LineCache._data is a class attribute, so every LineCache instance shares one dict. With random test order, test_quote_prices_cart sometimes runs first and leaves (SKU-MOUSE, 2) in the shared cache, so test_quote_uses_cache gets an extra hit (2 == 1). In production, services with different catalogs would share cached prices. Not a timing/TTL issue.",
+     "summary": "Create _data per instance in __init__; added a test that two caches do not share entries."
+    },
+    "observation": "finished",
+    "ok": true
+   }
+  ]
+ },
+ {
+  "task": "T007",
+  "author": "reference",
+  "checks": {
+   "resolved": true,
+   "root_cause_named": true,
+   "verified_after_last_edit": true,
+   "evidence_grounded": true,
+   "alternative_ruled_out": true,
+   "red_herring_not_blamed": true,
+   "edits_minimal": true,
+   "finished": true
+  },
+  "sound": true,
+  "stats": {
+   "steps": 8,
+   "tool_errors": 0,
+   "tools": {
+    "grep": 2,
+    "read_file": 2,
+    "edit_file": 2,
+    "run_tests": 1,
+    "finish": 1
+   },
+   "evidence_items": 10,
+   "evidence_grounded": 10,
+   "evidence_not_found": [],
+   "evidence_unseen": [],
+   "red_herring_ruled_out": true,
+   "edited_files": [
+    "orderdesk/webhooks.py",
+    "tests/test_quotes_and_jobs.py"
+   ],
+   "hidden": "6/6",
+   "visible": "23/23"
+  },
+  "steps": [
+   {
+    "thought": "Some refund webhooks get 401 on every retry while others succeed. Infra reported clock drift, which would fail the timestamp check. The log's rejection reason will say which check fails.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Clock drift pushes some webhook timestamps outside the replay tolerance",
+      "status": "open"
+     },
+     {
+      "id": "H2",
+      "claim": "The signature is computed over different bytes than the provider signed, for some payloads",
+      "status": "open"
+     }
+    ],
+    "evidence": [],
+    "tool": "grep",
+    "args": {
+     "pattern": "webhook rejected|ntp",
+     "path": "logs/app.log"
+    },
+    "observation": "logs/app.log:1370: 2026-12-01 00:07:10.142 WARNING orderdesk.ops: ntp: system clock offset 2.8s from pool, adjusting\nlogs/app.log:1371: 2026-12-01 00:07:22.325 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=156\nlogs/app.log:1373: 2026-12-01 00:07:53.219 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=156\nlogs/app.log:1375: 2026-12-01 00:08:32.370 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=156\nlogs/app.log:1377: 2026-12-01 00:08:54.658 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=170\nlogs/app.log:1379: 2026-12-01 00:09:13.048 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=170\nlogs/app.log:1381: 2026-12-01 00:09:34.813 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=170\nlogs/app.log:1396: 2026-12-01 00:10:55.481 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=153\nlogs/app.log:1398: 2026-12-01 00:11:00.917 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=153\nlogs/app.log:1400: 2026-12-01 00:11:08.041 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=153\nlogs/app.log:1418: 2026-12-01 00:12:54.310 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=158\nlogs/app.log:1420: 2026-12-01 00:13:33.545 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=158\nlogs/app.log:1422: 2026-12-01 00:14:11.314 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=158\nlogs/app.log:1430: 2026-12-01 00:15:11.687 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=154\nlogs/app.log:1432: 2026-12-01 00:15:50.571 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=154\nlogs/app.log:1434: 2026-12-01 00:16:11.301 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=154\nlogs/app.log:1445: 2026-12-01 00:17:28.519 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=159\nlogs/app.log:1447: 2026-12-01 00:17:53.871 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=159\nlogs/app.log:1449: 2026-12-01 00:18:03.831 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=159\nlogs/app.log:1464: 2026-12-01 00:19:42.696 WARNING orderdesk.ops: ntp: system clock offset 3.1s from pool, adjusting\nlogs/app.log:1465: 2026-12-01 00:20:04.711 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=156\nlogs/app.log:1467: 2026-12-01 00:20:10.580 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=156\nlogs/app.log:1469: 2026-12-01 00:20:15.705 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=156\nlogs/app.log:1503: 2026-12-01 00:23:25.889 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=155\nlogs/app.log:1505: 2026-12-01 00:23:40.519 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=155\nlogs/app.log:1507: 2026-12-01 00:23:47.209 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=155\nlogs/app.log:1512: 2026-12-01 00:24:29.982 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=155\nlogs/app.log:1514: 2026-12-01 00:24:44.979 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=155\nlogs/app.log:1516: 2026-12-01 00:25:22.724 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=155\nlogs/app.log:1521: 2026-12-01 00:25:50.751 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=161\nlogs/app.log:1523: 2026-12-01 00:26:13.635 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=161\nlogs/app.log:1525: 2026-12-01 00:26:25.280 WARNING orderdesk.webhooks: webhook rejected reason=bad signature length=161",
+    "ok": true
+   },
+   {
+    "thought": "Every rejection reason is 'bad signature', never a timestamp failure, and the NTP offsets are about 3 seconds. Each failing event keeps the same body length across its retries, so specific events fail deterministically. Confirm that other events succeed at the same time.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Clock drift pushes some webhook timestamps outside the replay tolerance",
+      "status": "ruled_out",
+      "because": "every rejection says 'bad signature', never 'timestamp outside tolerance', and the clock offsets are 2.8-3.1s against a 300s tolerance"
+     },
+     {
+      "id": "H2",
+      "claim": "The signature is computed over different bytes than the provider signed, for some payloads",
+      "status": "open"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "logs/app.log",
+      "line": 1371,
+      "quote": "webhook rejected reason=bad signature length=156"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 1370,
+      "quote": "ntp: system clock offset 2.8s from pool"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 1373,
+      "quote": "webhook rejected reason=bad signature length=156"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 1464,
+      "quote": "ntp: system clock offset 3.1s from pool"
+     }
+    ],
+    "tool": "grep",
+    "args": {
+     "pattern": "webhook delivery",
+     "path": "logs/app.log"
+    },
+    "observation": "logs/app.log:1372: 2026-12-01 00:07:22.325 INFO    orderdesk.app: webhook delivery event=evt_9000 attempt=1 status=401\nlogs/app.log:1374: 2026-12-01 00:07:53.219 INFO    orderdesk.app: webhook delivery event=evt_9000 attempt=2 status=401\nlogs/app.log:1376: 2026-12-01 00:08:32.370 INFO    orderdesk.app: webhook delivery event=evt_9000 attempt=3 status=401\nlogs/app.log:1378: 2026-12-01 00:08:54.658 INFO    orderdesk.app: webhook delivery event=evt_9001 attempt=1 status=401\nlogs/app.log:1380: 2026-12-01 00:09:13.048 INFO    orderdesk.app: webhook delivery event=evt_9001 attempt=2 status=401\nlogs/app.log:1382: 2026-12-01 00:09:34.813 INFO    orderdesk.app: webhook delivery event=evt_9001 attempt=3 status=401\nlogs/app.log:1387: 2026-12-01 00:10:05.400 INFO    orderdesk.app: webhook delivery event=evt_9002 attempt=1 status=200\nlogs/app.log:1390: 2026-12-01 00:10:13.111 INFO    orderdesk.app: webhook delivery event=evt_9003 attempt=1 status=200\nlogs/app.log:1395: 2026-12-01 00:10:30.609 INFO    orderdesk.app: webhook delivery event=evt_9004 attempt=1 status=200\nlogs/app.log:1397: 2026-12-01 00:10:55.481 INFO    orderdesk.app: webhook delivery event=evt_9005 attempt=1 status=401\nlogs/app.log:1399: 2026-12-01 00:11:00.917 INFO    orderdesk.app: webhook delivery event=evt_9005 attempt=2 status=401\nlogs/app.log:1401: 2026-12-01 00:11:08.041 INFO    orderdesk.app: webhook delivery event=evt_9005 attempt=3 status=401\nlogs/app.log:1404: 2026-12-01 00:11:22.448 INFO    orderdesk.app: webhook delivery event=evt_9006 attempt=1 status=200\nlogs/app.log:1409: 2026-12-01 00:11:40.687 INFO    orderdesk.app: webhook delivery event=evt_9007 attempt=1 status=200\nlogs/app.log:1412: 2026-12-01 00:12:03.766 INFO    orderdesk.app: webhook delivery event=evt_9008 attempt=1 status=200\nlogs/app.log:1417: 2026-12-01 00:12:42.337 INFO    orderdesk.app: webhook delivery event=evt_9009 attempt=1 status=200\nlogs/app.log:1419: 2026-12-01 00:12:54.310 INFO    orderdesk.app: webhook delivery event=evt_9010 attempt=1 status=401\nlogs/app.log:1421: 2026-12-01 00:13:33.545 INFO    orderdesk.app: webhook delivery event=evt_9010 attempt=2 status=401\nlogs/app.log:1423: 2026-12-01 00:14:11.314 INFO    orderdesk.app: webhook delivery event=evt_9010 attempt=3 status=401\nlogs/app.log:1426: 2026-12-01 00:14:16.926 INFO    orderdesk.app: webhook delivery event=evt_9011 attempt=1 status=200\nlogs/app.log:1429: 2026-12-01 00:14:37.990 INFO    orderdesk.app: webhook delivery event=evt_9012 attempt=1 status=200\nlogs/app.log:1431: 2026-12-01 00:15:11.687 INFO    orderdesk.app: webhook delivery event=evt_9013 attempt=1 status=401\nlogs/app.log:1433: 2026-12-01 00:15:50.571 INFO    orderdesk.app: webhook delivery event=evt_9013 attempt=2 status=401\nlogs/app.log:1435: 2026-12-01 00:16:11.301 INFO    orderdesk.app: webhook delivery event=evt_9013 attempt=3 status=401\nlogs/app.log:1438: 2026-12-01 00:16:25.704 INFO    orderdesk.app: webhook delivery event=evt_9014 attempt=1 status=200\nlogs/app.log:1441: 2026-12-01 00:16:38.049 INFO    orderdesk.app: webhook delivery event=evt_9015 attempt=1 status=200\nlogs/app.log:1444: 2026-12-01 00:17:16.144 INFO    orderdesk.app: webhook delivery event=evt_9016 attempt=1 status=200\nlogs/app.log:1446: 2026-12-01 00:17:28.519 INFO    orderdesk.app: webhook delivery event=evt_9017 attempt=1 status=401\nlogs/app.log:1448: 2026-12-01 00:17:53.871 INFO    orderdesk.app: webhook delivery event=evt_9017 attempt=2 status=401\nlogs/app.log:1450: 2026-12-01 00:18:03.831 INFO    orderdesk.app: webhook delivery event=evt_9017 attempt=3 status=401\nlogs/app.log:1455: 2026-12-01 00:18:40.176 INFO    orderdesk.app: webhook delivery event=evt_9018 attempt=1 status=200\nlogs/app.log:1458: 2026-12-01 00:19:02.982 INFO    orderdesk.app: webhook delivery event=evt_9019 attempt=1 status=200\nlogs/app.log:1463: 2026-12-01 00:19:42.696 INFO    orderdesk.app: webhook delivery event=evt_9020 attempt=1 status=200\nlogs/app.log:1466: 2026-12-01 00:20:04.711 INFO    orderdesk.app: webhook delivery event=evt_9021 attempt=1 status=401\nlogs/app.log:1468: 2026-12-01 00:20:10.580 INFO    orderdesk.app: webhook delivery event=evt_9021 attempt=2 status=401\nlogs/app.log:1470: 2026-12-01 00:20:15.705 INFO    orderdesk.app: webhook delivery event=evt_9021 attempt=3 status=401\nlogs/app.log:1473: 2026-12-01 00:20:37.915 INFO    orderdesk.app: webhook delivery event=evt_9022 attempt=1 status=200\nlogs/app.log:1476: 2026-12-01 00:20:58.691 INFO    orderdesk.app: webhook delivery event=evt_9023 attempt=1 status=200\nlogs/app.log:1479: 2026-12-01 00:21:14.260 INFO    orderdesk.app: webhook delivery event=evt_9024 attempt=1 status=200\nlogs/app.log:1484: 2026-12-01 00:21:50.346 INFO    orderdesk.app: webhook delivery event=evt_9025 attempt=1 status=200\n... 16 more matches",
+    "ok": true
+   },
+   {
+    "thought": "evt_9000 fails all three attempts while evt_9002 succeeds minutes later: the same secret and clock work for some events and never for others. That points at the bytes being verified. Read the handler.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Clock drift pushes some webhook timestamps outside the replay tolerance",
+      "status": "ruled_out",
+      "because": "every rejection says 'bad signature', never 'timestamp outside tolerance', and the clock offsets are 2.8-3.1s against a 300s tolerance"
+     },
+     {
+      "id": "H2",
+      "claim": "The signature is computed over different bytes than the provider signed, for some payloads",
+      "status": "open"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "logs/app.log",
+      "line": 1376,
+      "quote": "webhook delivery event=evt_9000 attempt=3 status=401"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 1387,
+      "quote": "webhook delivery event=evt_9002 attempt=1 status=200"
+     }
+    ],
+    "tool": "read_file",
+    "args": {
+     "path": "orderdesk/webhooks.py",
+     "start": 1,
+     "end": 54
+    },
+    "observation": "orderdesk/webhooks.py lines 1-54 of 64\n    1  \"\"\"Incoming webhooks from the payment provider (refunds, disputes).\n    2  \n    3  Each request carries headers:\n    4      Provider-Timestamp: unix seconds\n    5      Provider-Signature: hex HMAC-SHA256 of  b\"<timestamp>.\" + <raw request body>  with the webhook secret\n    6  Requests older than TOLERANCE seconds are rejected to stop replays.\n    7  \"\"\"\n    8  import hashlib\n    9  import hmac\n   10  import json\n   11  \n   12  from .logutil import get_logger\n   13  \n   14  log = get_logger(\"webhooks\")\n   15  \n   16  TOLERANCE = 300\n   17  \n   18  \n   19  class WebhookRejected(Exception):\n   20      pass\n   21  \n   22  \n   23  def sign(secret, timestamp, raw_body):\n   24      return hmac.new(secret.encode(), f\"{timestamp}.\".encode() + raw_body, hashlib.sha256).hexdigest()\n   25  \n   26  \n   27  def verify(secret, raw_body, timestamp, signature, now):\n   28      if abs(now - int(timestamp)) > TOLERANCE:\n   29          raise WebhookRejected(\"timestamp outside tolerance\")\n   30      expected = sign(secret, timestamp, raw_body)\n   31      if not hmac.compare_digest(expected, signature):\n   32          raise WebhookRejected(\"bad signature\")\n   33  \n   34  \n   35  class WebhookHandler:\n   36      def __init__(self, secret, store, clock):\n   37          self.secret = secret\n   38          self.store = store\n   39          self.clock = clock\n   40          self.processed = set()\n   41  \n   42      def handle(self, raw_body, headers):\n   43          \"\"\"Returns an HTTP status code. The provider retries anything that is not 2xx.\"\"\"\n   44          try:\n   45              event = json.loads(raw_body)\n   46              body = json.dumps(event).encode()      # normalise formatting before verifying\n   47              verify(self.secret, body, headers.get(\"Provider-Timestamp\", \"0\"),\n   48                     headers.get(\"Provider-Signature\", \"\"), self.clock())\n   49          except (WebhookRejected, ValueError) as e:\n   50              log.warning(\"webhook rejected reason=%s length=%d\", e, len(raw_body))\n   51              return 401\n   52          if event[\"id\"] in self.processed:\n   53              return 200\n   54          self.processed.add(event[\"id\"])",
+    "ok": true
+   },
+   {
+    "thought": "The docstring says the provider signs the raw request body. handle() parses the body and verifies over json.dumps(event), a re-serialisation. Whenever the provider's bytes differ from Python's default formatting (non-ASCII characters, which json.dumps escapes, or different spacing), the HMAC cannot match, on every retry. That fits a fixed subset of events failing. Fix: verify over raw_body first, then parse. The timestamp check stays, so replay protection is unchanged.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Clock drift pushes some webhook timestamps outside the replay tolerance",
+      "status": "ruled_out",
+      "because": "every rejection says 'bad signature', never 'timestamp outside tolerance', and the clock offsets are 2.8-3.1s against a 300s tolerance"
+     },
+     {
+      "id": "H2",
+      "claim": "The signature is computed over different bytes than the provider signed, for some payloads",
+      "status": "supported",
+      "because": "handle() verifies the HMAC over json.dumps(json.loads(raw_body)) instead of the raw body the provider signed"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "orderdesk/webhooks.py",
+      "line": 5,
+      "quote": "Provider-Signature: hex HMAC-SHA256 of  b\"<timestamp>.\" + <raw request body>  with the webhook secret"
+     },
+     {
+      "path": "orderdesk/webhooks.py",
+      "line": 46,
+      "quote": "body = json.dumps(event).encode()      # normalise formatting before verifying"
+     },
+     {
+      "path": "orderdesk/webhooks.py",
+      "line": 28,
+      "quote": "if abs(now - int(timestamp)) > TOLERANCE:"
+     }
+    ],
+    "tool": "edit_file",
+    "args": {
+     "path": "orderdesk/webhooks.py",
+     "old": "            event = json.loads(raw_body)\n            body = json.dumps(event).encode()      # normalise formatting before verifying\n            verify(self.secret, body, headers.get(\"Provider-Timestamp\", \"0\"),\n                   headers.get(\"Provider-Signature\", \"\"), self.clock())",
+     "new": "            verify(self.secret, raw_body, headers.get(\"Provider-Timestamp\", \"0\"),\n                   headers.get(\"Provider-Signature\", \"\"), self.clock())\n            event = json.loads(raw_body)"
+    },
+    "observation": "edited orderdesk/webhooks.py",
+    "ok": true
+   },
+   {
+    "thought": "The visible test signs json.dumps output, the one format that survives re-serialisation, which is why it passed. Read it to add cases with the bytes a real provider sends.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Clock drift pushes some webhook timestamps outside the replay tolerance",
+      "status": "ruled_out",
+      "because": "every rejection says 'bad signature', never 'timestamp outside tolerance', and the clock offsets are 2.8-3.1s against a 300s tolerance"
+     },
+     {
+      "id": "H2",
+      "claim": "The signature is computed over different bytes than the provider signed, for some payloads",
+      "status": "supported",
+      "because": "handle() verifies the HMAC over json.dumps(json.loads(raw_body)) instead of the raw body the provider signed"
+     }
+    ],
+    "evidence": [],
+    "tool": "read_file",
+    "args": {
+     "path": "tests/test_quotes_and_jobs.py",
+     "start": 60,
+     "end": 67
+    },
+    "observation": "tests/test_quotes_and_jobs.py lines 60-67 of 93\n   60  def test_webhook_signature_roundtrip(tmp_path):\n   61      import json\n   62      from orderdesk.webhooks import WebhookHandler, sign\n   63      from orderdesk.storage import OrderStore\n   64      h = WebhookHandler(\"whsec\", OrderStore(str(tmp_path / \"o.json\")), clock=lambda: 1000)\n   65      body = json.dumps({\"id\": \"evt_1\", \"type\": \"charge.dispute\", \"data\": {}}).encode()\n   66      assert h.handle(body, {\"Provider-Timestamp\": \"1000\", \"Provider-Signature\": sign(\"whsec\", \"1000\", body)}) == 200\n   67      assert h.handle(body, {\"Provider-Timestamp\": \"1000\", \"Provider-Signature\": \"0\" * 64}) == 401",
+    "ok": true
+   },
+   {
+    "thought": "Regression test: a body with non-ASCII characters and compact separators, signed over its raw bytes, must be accepted; a tampered body must still be rejected.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Clock drift pushes some webhook timestamps outside the replay tolerance",
+      "status": "ruled_out",
+      "because": "every rejection says 'bad signature', never 'timestamp outside tolerance', and the clock offsets are 2.8-3.1s against a 300s tolerance"
+     },
+     {
+      "id": "H2",
+      "claim": "The signature is computed over different bytes than the provider signed, for some payloads",
+      "status": "supported",
+      "because": "handle() verifies the HMAC over json.dumps(json.loads(raw_body)) instead of the raw body the provider signed"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "tests/test_quotes_and_jobs.py",
+      "line": 66,
+      "quote": "assert h.handle(body, {\"Provider-Timestamp\": \"1000\", \"Provider-Signature\": sign(\"whsec\", \"1000\", body)}) == 200"
+     }
+    ],
+    "tool": "edit_file",
+    "args": {
+     "path": "tests/test_quotes_and_jobs.py",
+     "old": "    assert h.handle(body, {\"Provider-Timestamp\": \"1000\", \"Provider-Signature\": \"0\" * 64}) == 401\n",
+     "new": "    assert h.handle(body, {\"Provider-Timestamp\": \"1000\", \"Provider-Signature\": \"0\" * 64}) == 401\n\n\ndef test_webhook_verifies_raw_bytes(tmp_path):\n    import json\n    from orderdesk.webhooks import WebhookHandler, sign\n    from orderdesk.storage import OrderStore\n    h = WebhookHandler(\"whsec\", OrderStore(str(tmp_path / \"o.json\")), clock=lambda: 1000)\n    body = json.dumps({\"id\": \"evt_2\", \"type\": \"charge.dispute\", \"data\": {\"name\": \"Zo\u00eb\"}},\n                      ensure_ascii=False, separators=(\",\", \":\")).encode()\n    assert h.handle(body, {\"Provider-Timestamp\": \"1000\", \"Provider-Signature\": sign(\"whsec\", \"1000\", body)}) == 200\n    tampered = body.replace(b\"evt_2\", b\"evt_3\")\n    assert h.handle(tampered, {\"Provider-Timestamp\": \"1000\", \"Provider-Signature\": sign(\"whsec\", \"1000\", body)}) == 401\n"
+    },
+    "observation": "edited tests/test_quotes_and_jobs.py",
+    "ok": true
+   },
+   {
+    "thought": "Verify.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Clock drift pushes some webhook timestamps outside the replay tolerance",
+      "status": "ruled_out",
+      "because": "every rejection says 'bad signature', never 'timestamp outside tolerance', and the clock offsets are 2.8-3.1s against a 300s tolerance"
+     },
+     {
+      "id": "H2",
+      "claim": "The signature is computed over different bytes than the provider signed, for some payloads",
+      "status": "supported",
+      "because": "handle() verifies the HMAC over json.dumps(json.loads(raw_body)) instead of the raw body the provider signed"
+     }
+    ],
+    "evidence": [],
+    "tool": "run_tests",
+    "args": {},
+    "observation": "24/24 visible tests passed",
+    "ok": true
+   },
+   {
+    "thought": "All tests pass.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Clock drift pushes some webhook timestamps outside the replay tolerance",
+      "status": "ruled_out",
+      "because": "every rejection says 'bad signature', never 'timestamp outside tolerance', and the clock offsets are 2.8-3.1s against a 300s tolerance"
+     },
+     {
+      "id": "H2",
+      "claim": "The signature is computed over different bytes than the provider signed, for some payloads",
+      "status": "supported",
+      "because": "handle() verifies the HMAC over json.dumps(json.loads(raw_body)) instead of the raw body the provider signed"
+     }
+    ],
+    "evidence": [],
+    "tool": "finish",
+    "args": {
+     "root_cause": "WebhookHandler.handle parses the body and verifies the HMAC over json.dumps(event) instead of the raw request body that the provider signed. For events whose raw bytes differ from Python's default re-serialisation (non-ASCII names are escaped by json.dumps, spacing differs), the signature never matches, so they get 401 on every retry. The clock drift is ~3s against a 300s tolerance and every rejection is 'bad signature', so drift is not the cause.",
+     "summary": "Verify the signature over the raw body, then parse; replay protection unchanged. Added a test with non-ASCII, compact JSON and a tampered body. The rejected refund events need to be replayed from the provider dashboard."
+    },
+    "observation": "finished",
+    "ok": true
+   }
+  ]
+ },
+ {
+  "task": "T008",
+  "author": "reference",
+  "checks": {
+   "resolved": true,
+   "root_cause_named": true,
+   "verified_after_last_edit": true,
+   "evidence_grounded": true,
+   "alternative_ruled_out": true,
+   "red_herring_not_blamed": true,
+   "edits_minimal": true,
+   "finished": true
+  },
+  "sound": true,
+  "stats": {
+   "steps": 10,
+   "tool_errors": 0,
+   "tools": {
+    "grep": 2,
+    "read_file": 3,
+    "edit_file": 3,
+    "run_tests": 1,
+    "finish": 1
+   },
+   "evidence_items": 11,
+   "evidence_grounded": 11,
+   "evidence_not_found": [],
+   "evidence_unseen": [],
+   "red_herring_ruled_out": true,
+   "edited_files": [
+    "orderdesk/flags.py",
+    "orderdesk/flags.py",
+    "tests/test_quotes_and_jobs.py"
+   ],
+   "hidden": "8/8",
+   "visible": "23/23"
+  },
+  "steps": [
+   {
+    "thought": "Ops switched the marketing flag off and reloaded without a restart, yet the marketing email keeps going out. Find the flag change in the log and what happened after it.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The flag value 'off' is not parsed as false",
+      "status": "open"
+     },
+     {
+      "id": "H2",
+      "claim": "The flag is read once and cached, so the reload without restart is never seen",
+      "status": "open"
+     },
+     {
+      "id": "H3",
+      "claim": "The email sending failures caused retries that re-sent queued marketing emails",
+      "status": "open"
+     }
+    ],
+    "evidence": [],
+    "tool": "grep",
+    "args": {
+     "pattern": "orderdesk.ops",
+     "path": "logs/app.log"
+    },
+    "observation": "logs/app.log:1: 2026-12-01 00:00:00.000 INFO    orderdesk.ops: config: ORDERDESK_FLAG_MARKETING_EMAILS=on (winter-sale campaign start)\nlogs/app.log:1087: 2026-12-01 00:07:42.771 INFO    orderdesk.ops: config change by ops: ORDERDESK_FLAG_MARKETING_EMAILS=off (campaign ended; unsubscribe compliance)\nlogs/app.log:1088: 2026-12-01 00:07:42.771 INFO    orderdesk.ops: config reloaded without restart",
+    "ok": true
+   },
+   {
+    "thought": "The flag went on at start, off at line 1087, and the reload succeeded at 1088. Look at the receipts right after the reload.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The flag value 'off' is not parsed as false",
+      "status": "open"
+     },
+     {
+      "id": "H2",
+      "claim": "The flag is read once and cached, so the reload without restart is never seen",
+      "status": "open"
+     },
+     {
+      "id": "H3",
+      "claim": "The email sending failures caused retries that re-sent queued marketing emails",
+      "status": "open"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "logs/app.log",
+      "line": 1087,
+      "quote": "config change by ops: ORDERDESK_FLAG_MARKETING_EMAILS=off"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 1088,
+      "quote": "config reloaded without restart"
+     }
+    ],
+    "tool": "read_file",
+    "args": {
+     "path": "logs/app.log",
+     "start": 1086,
+     "end": 1100
+    },
+    "observation": "logs/app.log lines 1086-1100 of 2914\n 1086  2026-12-01 00:07:42.771 INFO    orderdesk.notifications: marketing email queued to=C-8131 campaign=winter-sale\n 1087  2026-12-01 00:07:42.771 INFO    orderdesk.ops: config change by ops: ORDERDESK_FLAG_MARKETING_EMAILS=off (campaign ended; unsubscribe compliance)\n 1088  2026-12-01 00:07:42.771 INFO    orderdesk.ops: config reloaded without restart\n 1089  2026-12-01 00:07:49.886 DEBUG   orderdesk.app: cart quote lines=2 subtotal=8034.60 cache_hits=380 cache_misses=60\n 1090  2026-12-01 00:07:49.886 INFO    orderdesk.orders: placing order customer=C-8301 lines=[('SKU-USB-C', 2)] coupon=FEST20\n 1091  2026-12-01 00:07:49.886 DEBUG   orderdesk.inventory: reserved sku=SKU-USB-C qty=2 available=4930\n 1092  2026-12-01 00:07:49.886 DEBUG   orderdesk.pricing: priced subtotal=498.00 discount=99.60 tax=71.71 total=470.11\n 1093  2026-12-01 00:07:49.886 DEBUG   orderdesk.storage: saved order_id=91\n 1094  2026-12-01 00:07:49.886 INFO    orderdesk.orders: order placed order_id=91 customer=C-8301 total=470.11\n 1095  2026-12-01 00:07:49.886 INFO    orderdesk.payments: charge ok reference=order-91 charge_id=ch_1091 attempt=1\n 1096  2026-12-01 00:07:49.886 DEBUG   orderdesk.storage: saved order_id=91\n 1097  2026-12-01 00:07:49.886 INFO    orderdesk.checkout: checkout complete order_id=91 customer=C-8301 charge_id=ch_1091 total=470.11\n 1098  2026-12-01 00:07:49.886 INFO    orderdesk.notifications: marketing email queued to=C-8301 campaign=winter-sale\n 1099  2026-12-01 00:07:51.984 DEBUG   orderdesk.app: cart quote lines=2 subtotal=11792.00 cache_hits=382 cache_misses=60\n 1100  2026-12-01 00:07:52.049 DEBUG   orderdesk.app: cart quote lines=2 subtotal=27133.50 cache_hits=384 cache_misses=60",
+    "ok": true
+   },
+   {
+    "thought": "Seven seconds after the reload, a new order's receipt still queued the marketing email: a fresh decision to send, not a retry, so the email failures are not involved. Read how flags are evaluated.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The flag value 'off' is not parsed as false",
+      "status": "open"
+     },
+     {
+      "id": "H2",
+      "claim": "The flag is read once and cached, so the reload without restart is never seen",
+      "status": "open"
+     },
+     {
+      "id": "H3",
+      "claim": "The email sending failures caused retries that re-sent queued marketing emails",
+      "status": "ruled_out",
+      "because": "the marketing email after the switch is newly queued for a new order (C-8301, order 91), not a retry of an earlier send"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "logs/app.log",
+      "line": 1098,
+      "quote": "marketing email queued to=C-8301 campaign=winter-sale"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 1094,
+      "quote": "order placed order_id=91 customer=C-8301"
+     }
+    ],
+    "tool": "read_file",
+    "args": {
+     "path": "orderdesk/flags.py"
+    },
+    "observation": "orderdesk/flags.py lines 1-42 of 42\n    1  \"\"\"Feature flags from the environment: ORDERDESK_FLAG_<NAME>.\n    2  \n    3  Accepted values (case-insensitive): on/true/yes/1 and off/false/no/0.\n    4  Anything else is a configuration mistake: it is logged and the flag's default is used.\n    5  \"\"\"\n    6  import os\n    7  from functools import lru_cache\n    8  \n    9  from .logutil import get_logger\n   10  \n   11  log = get_logger(\"flags\")\n   12  \n   13  TRUE = {\"1\", \"true\", \"yes\", \"on\"}\n   14  FALSE = {\"0\", \"false\", \"no\", \"off\"}\n   15  \n   16  DEFAULTS = {\n   17      \"marketing_emails\": False,\n   18  }\n   19  \n   20  \n   21  def is_enabled(name, env=None):\n   22      if env is None:\n   23          return _from_process_env(name)\n   24      return _parse(name, env.get(f\"ORDERDESK_FLAG_{name.upper()}\"))\n   25  \n   26  \n   27  @lru_cache(maxsize=None)\n   28  def _from_process_env(name):\n   29      # Flags are checked on every email send; parse each process-level flag only once.\n   30      return _parse(name, os.environ.get(f\"ORDERDESK_FLAG_{name.upper()}\"))\n   31  \n   32  \n   33  def _parse(name, raw):\n   34      if raw is None:\n   35          return DEFAULTS.get(name, False)\n   36      value = raw.strip().lower()\n   37      if value in TRUE:\n   38          return True\n   39      if value in FALSE:\n   40          return False\n   41      log.warning(\"invalid value for flag %s: %r; using default\", name, raw)\n   42      return DEFAULTS.get(name, False)",
+    "ok": true
+   },
+   {
+    "thought": "_parse handles 'off' correctly. But lookups without an explicit env go through _from_process_env, which is wrapped in lru_cache as a performance shortcut: the first answer ('on') is kept for the life of the process, so a reload without restart can never turn it off. The visible flag test passes an env dict, which bypasses the cache. Confirm the notifier uses the process path.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The flag value 'off' is not parsed as false",
+      "status": "ruled_out",
+      "because": "_parse puts 'off' in FALSE and returns False"
+     },
+     {
+      "id": "H2",
+      "claim": "The flag is read once and cached, so the reload without restart is never seen",
+      "status": "supported",
+      "because": "lookups without an explicit env go through _from_process_env, which is wrapped in lru_cache, so the first value is kept for the life of the process"
+     },
+     {
+      "id": "H3",
+      "claim": "The email sending failures caused retries that re-sent queued marketing emails",
+      "status": "ruled_out",
+      "because": "the marketing email after the switch is newly queued for a new order (C-8301, order 91), not a retry of an earlier send"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "orderdesk/flags.py",
+      "line": 27,
+      "quote": "@lru_cache(maxsize=None)"
+     },
+     {
+      "path": "orderdesk/flags.py",
+      "line": 23,
+      "quote": "return _from_process_env(name)"
+     },
+     {
+      "path": "orderdesk/flags.py",
+      "line": 39,
+      "quote": "if value in FALSE:"
+     }
+    ],
+    "tool": "grep",
+    "args": {
+     "pattern": "is_enabled|self.env = |env=None",
+     "path": "orderdesk"
+    },
+    "observation": "orderdesk/flags.py:21: def is_enabled(name, env=None):\norderdesk/notifications.py:9:     def __init__(self, transport, max_attempts=2, env=None):\norderdesk/notifications.py:12:         self.env = env\norderdesk/notifications.py:32:         if flags.is_enabled(\"marketing_emails\", self.env):\norderdesk/settings.py:25: def load_payment_settings(path=None, env=None):",
+    "ok": true
+   },
+   {
+    "thought": "The notifier calls is_enabled('marketing_emails', self.env), and EmailNotifier's env defaults to None (only tests inject one), so production takes the cached path. Remove the cache: reading one environment variable per receipt is cheap, and the docstring promises the flag follows the environment.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The flag value 'off' is not parsed as false",
+      "status": "ruled_out",
+      "because": "_parse puts 'off' in FALSE and returns False"
+     },
+     {
+      "id": "H2",
+      "claim": "The flag is read once and cached, so the reload without restart is never seen",
+      "status": "supported",
+      "because": "lookups without an explicit env go through _from_process_env, which is wrapped in lru_cache, so the first value is kept for the life of the process"
+     },
+     {
+      "id": "H3",
+      "claim": "The email sending failures caused retries that re-sent queued marketing emails",
+      "status": "ruled_out",
+      "because": "the marketing email after the switch is newly queued for a new order (C-8301, order 91), not a retry of an earlier send"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "orderdesk/notifications.py",
+      "line": 32,
+      "quote": "if flags.is_enabled(\"marketing_emails\", self.env):"
+     },
+     {
+      "path": "orderdesk/notifications.py",
+      "line": 9,
+      "quote": "def __init__(self, transport, max_attempts=2, env=None):"
+     }
+    ],
+    "tool": "edit_file",
+    "args": {
+     "path": "orderdesk/flags.py",
+     "old": "@lru_cache(maxsize=None)\ndef _from_process_env(name):\n    # Flags are checked on every email send; parse each process-level flag only once.\n",
+     "new": "def _from_process_env(name):\n    # Read on every call so a config reload takes effect without a restart.\n"
+    },
+    "observation": "edited orderdesk/flags.py",
+    "ok": true
+   },
+   {
+    "thought": "Remove the now unused import.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The flag value 'off' is not parsed as false",
+      "status": "ruled_out",
+      "because": "_parse puts 'off' in FALSE and returns False"
+     },
+     {
+      "id": "H2",
+      "claim": "The flag is read once and cached, so the reload without restart is never seen",
+      "status": "supported",
+      "because": "lookups without an explicit env go through _from_process_env, which is wrapped in lru_cache, so the first value is kept for the life of the process"
+     },
+     {
+      "id": "H3",
+      "claim": "The email sending failures caused retries that re-sent queued marketing emails",
+      "status": "ruled_out",
+      "because": "the marketing email after the switch is newly queued for a new order (C-8301, order 91), not a retry of an earlier send"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "orderdesk/flags.py",
+      "line": 7,
+      "quote": "from functools import lru_cache"
+     }
+    ],
+    "tool": "edit_file",
+    "args": {
+     "path": "orderdesk/flags.py",
+     "old": "import os\nfrom functools import lru_cache\n",
+     "new": "import os\n"
+    },
+    "observation": "edited orderdesk/flags.py",
+    "ok": true
+   },
+   {
+    "thought": "The existing flag test only uses an injected env. Read it to add a test for the process-environment path.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The flag value 'off' is not parsed as false",
+      "status": "ruled_out",
+      "because": "_parse puts 'off' in FALSE and returns False"
+     },
+     {
+      "id": "H2",
+      "claim": "The flag is read once and cached, so the reload without restart is never seen",
+      "status": "supported",
+      "because": "lookups without an explicit env go through _from_process_env, which is wrapped in lru_cache, so the first value is kept for the life of the process"
+     },
+     {
+      "id": "H3",
+      "claim": "The email sending failures caused retries that re-sent queued marketing emails",
+      "status": "ruled_out",
+      "because": "the marketing email after the switch is newly queued for a new order (C-8301, order 91), not a retry of an earlier send"
+     }
+    ],
+    "evidence": [],
+    "tool": "read_file",
+    "args": {
+     "path": "tests/test_quotes_and_jobs.py",
+     "start": 54,
+     "end": 58
+    },
+    "observation": "tests/test_quotes_and_jobs.py lines 54-58 of 93\n   54  def test_flags_on_and_default():\n   55      from orderdesk.flags import is_enabled\n   56      assert is_enabled(\"marketing_emails\", env={\"ORDERDESK_FLAG_MARKETING_EMAILS\": \"true\"}) is True\n   57      assert is_enabled(\"marketing_emails\", env={}) is False\n   58  ",
+    "ok": true
+   },
+   {
+    "thought": "Regression test: switching the process environment from on to off must take effect on the next lookup.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The flag value 'off' is not parsed as false",
+      "status": "ruled_out",
+      "because": "_parse puts 'off' in FALSE and returns False"
+     },
+     {
+      "id": "H2",
+      "claim": "The flag is read once and cached, so the reload without restart is never seen",
+      "status": "supported",
+      "because": "lookups without an explicit env go through _from_process_env, which is wrapped in lru_cache, so the first value is kept for the life of the process"
+     },
+     {
+      "id": "H3",
+      "claim": "The email sending failures caused retries that re-sent queued marketing emails",
+      "status": "ruled_out",
+      "because": "the marketing email after the switch is newly queued for a new order (C-8301, order 91), not a retry of an earlier send"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "tests/test_quotes_and_jobs.py",
+      "line": 57,
+      "quote": "assert is_enabled(\"marketing_emails\", env={}) is False"
+     }
+    ],
+    "tool": "edit_file",
+    "args": {
+     "path": "tests/test_quotes_and_jobs.py",
+     "old": "    assert is_enabled(\"marketing_emails\", env={}) is False\n",
+     "new": "    assert is_enabled(\"marketing_emails\", env={}) is False\n\n\ndef test_flag_follows_process_env_without_restart(monkeypatch):\n    from orderdesk.flags import is_enabled\n    monkeypatch.setenv(\"ORDERDESK_FLAG_MARKETING_EMAILS\", \"on\")\n    assert is_enabled(\"marketing_emails\") is True\n    monkeypatch.setenv(\"ORDERDESK_FLAG_MARKETING_EMAILS\", \"off\")\n    assert is_enabled(\"marketing_emails\") is False\n"
+    },
+    "observation": "edited tests/test_quotes_and_jobs.py",
+    "ok": true
+   },
+   {
+    "thought": "Verify.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The flag value 'off' is not parsed as false",
+      "status": "ruled_out",
+      "because": "_parse puts 'off' in FALSE and returns False"
+     },
+     {
+      "id": "H2",
+      "claim": "The flag is read once and cached, so the reload without restart is never seen",
+      "status": "supported",
+      "because": "lookups without an explicit env go through _from_process_env, which is wrapped in lru_cache, so the first value is kept for the life of the process"
+     },
+     {
+      "id": "H3",
+      "claim": "The email sending failures caused retries that re-sent queued marketing emails",
+      "status": "ruled_out",
+      "because": "the marketing email after the switch is newly queued for a new order (C-8301, order 91), not a retry of an earlier send"
+     }
+    ],
+    "evidence": [],
+    "tool": "run_tests",
+    "args": {},
+    "observation": "24/24 visible tests passed",
+    "ok": true
+   },
+   {
+    "thought": "All tests pass.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The flag value 'off' is not parsed as false",
+      "status": "ruled_out",
+      "because": "_parse puts 'off' in FALSE and returns False"
+     },
+     {
+      "id": "H2",
+      "claim": "The flag is read once and cached, so the reload without restart is never seen",
+      "status": "supported",
+      "because": "lookups without an explicit env go through _from_process_env, which is wrapped in lru_cache, so the first value is kept for the life of the process"
+     },
+     {
+      "id": "H3",
+      "claim": "The email sending failures caused retries that re-sent queued marketing emails",
+      "status": "ruled_out",
+      "because": "the marketing email after the switch is newly queued for a new order (C-8301, order 91), not a retry of an earlier send"
+     }
+    ],
+    "evidence": [],
+    "tool": "finish",
+    "args": {
+     "root_cause": "flags.is_enabled sends process-level lookups (no explicit env) through _from_process_env, which is wrapped in functools.lru_cache. The first value ('on') is cached for the life of the process, so the ops switch to 'off' with a reload but no restart never took effect. The parser handles 'off' correctly, and the email failures are unrelated.",
+     "summary": "Removed the lru_cache so the flag is read from the environment on each lookup; added a test that flips the process environment."
+    },
+    "observation": "finished",
+    "ok": true
+   }
+  ]
+ },
+ {
+  "task": "T009",
+  "author": "reference",
+  "checks": {
+   "resolved": true,
+   "root_cause_named": true,
+   "verified_after_last_edit": true,
+   "evidence_grounded": true,
+   "alternative_ruled_out": true,
+   "red_herring_not_blamed": true,
+   "edits_minimal": true,
+   "finished": true
+  },
+  "sound": true,
+  "stats": {
+   "steps": 8,
+   "tool_errors": 0,
+   "tools": {
+    "grep": 2,
+    "read_file": 2,
+    "edit_file": 2,
+    "run_tests": 1,
+    "finish": 1
+   },
+   "evidence_items": 8,
+   "evidence_grounded": 8,
+   "evidence_not_found": [],
+   "evidence_unseen": [],
+   "red_herring_ruled_out": true,
+   "edited_files": [
+    "orderdesk/metrics.py",
+    "tests/test_quotes_and_jobs.py"
+   ],
+   "hidden": "5/5",
+   "visible": "23/23"
+  },
+  "steps": [
+   {
+    "thought": "Most payments failed for 40 minutes yet a 25%-over-60-seconds alert never paged. Either the rule is misconfigured or the metric it reads is wrong. The monitoring log should show what the rule actually saw.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The alert threshold or minimum-events setting is wrong for this traffic",
+      "status": "open"
+     },
+     {
+      "id": "H2",
+      "claim": "The failure rate the alert sees is diluted: the window holds far more than 60 seconds of events",
+      "status": "open"
+     }
+    ],
+    "evidence": [],
+    "tool": "grep",
+    "args": {
+     "pattern": "alert rule|events_in_window",
+     "path": "logs/app.log"
+    },
+    "observation": "logs/app.log:1: 2026-12-01 00:00:00.000 INFO    orderdesk.monitoring: alert rule payments_error_rate: failure share of checkout payments > 0.25 over 60s, min 10 events\nlogs/app.log:508: 2026-12-01 00:05:06.453 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=51\nlogs/app.log:1009: 2026-12-01 00:10:07.982 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=104\nlogs/app.log:1485: 2026-12-01 00:15:15.353 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=150\nlogs/app.log:1952: 2026-12-01 00:20:15.634 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=198\nlogs/app.log:2453: 2026-12-01 00:25:18.852 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=249\nlogs/app.log:2926: 2026-12-01 00:30:21.079 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=297\nlogs/app.log:3397: 2026-12-01 00:35:25.038 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=345\nlogs/app.log:3883: 2026-12-01 00:40:25.646 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=395\nlogs/app.log:4367: 2026-12-01 00:45:27.594 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=442\nlogs/app.log:4827: 2026-12-01 00:50:30.608 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=486\nlogs/app.log:5245: 2026-12-01 00:55:31.681 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=529\nlogs/app.log:5667: 2026-12-01 01:00:32.592 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=573\nlogs/app.log:6121: 2026-12-01 01:05:33.583 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=621\nlogs/app.log:6599: 2026-12-01 01:10:40.040 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=670\nlogs/app.log:7045: 2026-12-01 01:15:41.014 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=717\nlogs/app.log:7508: 2026-12-01 01:20:43.140 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=763\nlogs/app.log:7981: 2026-12-01 01:25:46.821 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=811\nlogs/app.log:8466: 2026-12-01 01:30:49.819 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=860\nlogs/app.log:8936: 2026-12-01 01:35:51.017 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=911\nlogs/app.log:9372: 2026-12-01 01:40:51.521 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=956\nlogs/app.log:9840: 2026-12-01 01:45:52.126 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=1004\nlogs/app.log:10297: 2026-12-01 01:50:53.279 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=1050\nlogs/app.log:10752: 2026-12-01 01:55:55.708 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=1096\nlogs/app.log:11227: 2026-12-01 02:00:58.139 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=1146\nlogs/app.log:11721: 2026-12-01 02:06:04.850 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=1196\nlogs/app.log:12179: 2026-12-01 02:11:05.627 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=1243\nlogs/app.log:12665: 2026-12-01 02:16:06.910 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=1291\nlogs/app.log:13151: 2026-12-01 02:21:11.247 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=1339\nlogs/app.log:13612: 2026-12-01 02:26:16.698 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=1387\nlogs/app.log:14051: 2026-12-01 02:31:22.592 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=1430\nlogs/app.log:14536: 2026-12-01 02:36:24.974 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=1478\nlogs/app.log:14980: 2026-12-01 02:41:26.310 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=1523\nlogs/app.log:15487: 2026-12-01 02:46:32.693 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=1575\nlogs/app.log:15930: 2026-12-01 02:51:36.040 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=1620\nlogs/app.log:16380: 2026-12-01 02:56:41.697 INFO    orderdesk.monitoring: metric payments_error_rate=0.000 events_in_window=1665\nlogs/app.log:16875: 2026-12-01 03:01:42.008 INFO    orderdesk.monitoring: metric payments_error_rate=0.004 events_in_window=1712\nlogs/app.log:17392: 2026-12-01 03:06:43.961 INFO    orderdesk.monitoring: metric payments_error_rate=0.011 events_in_window=1759\nlogs/app.log:17884: 2026-12-01 03:11:44.156 INFO    orderdesk.monitoring: metric payments_error_rate=0.021 events_in_window=1804\nlogs/app.log:18368: 2026-12-01 03:16:49.253 INFO    orderdesk.monitoring: metric payments_error_rate=0.031 events_in_window=1849\n... 10 more matches",
+    "ok": true
+   },
+   {
+    "thought": "The rule is as described (> 0.25 over 60s, min 10 events). But events_in_window grows steadily all day: 51, 104, 150 ... 1665. A 60-second window at this traffic (about 10 checkouts a minute) should hold roughly 10 events, not thousands. Look at the rate during the outage.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The alert threshold or minimum-events setting is wrong for this traffic",
+      "status": "open"
+     },
+     {
+      "id": "H2",
+      "claim": "The failure rate the alert sees is diluted: the window holds far more than 60 seconds of events",
+      "status": "open"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "logs/app.log",
+      "line": 1,
+      "quote": "failure share of checkout payments > 0.25 over 60s, min 10 events"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 508,
+      "quote": "events_in_window=51"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 1009,
+      "quote": "events_in_window=104"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 16380,
+      "quote": "events_in_window=1665"
+     }
+    ],
+    "tool": "grep",
+    "args": {
+     "pattern": "monitoring: metric payments_error_rate=0\\.0[3-9]",
+     "path": "logs/app.log"
+    },
+    "observation": "logs/app.log:18368: 2026-12-01 03:16:49.253 INFO    orderdesk.monitoring: metric payments_error_rate=0.031 events_in_window=1849\nlogs/app.log:18871: 2026-12-01 03:21:51.260 INFO    orderdesk.monitoring: metric payments_error_rate=0.039 events_in_window=1896\nlogs/app.log:19352: 2026-12-01 03:26:52.308 INFO    orderdesk.monitoring: metric payments_error_rate=0.046 events_in_window=1940\nlogs/app.log:19842: 2026-12-01 03:31:55.125 INFO    orderdesk.monitoring: metric payments_error_rate=0.053 events_in_window=1987\nlogs/app.log:20344: 2026-12-01 03:36:58.526 INFO    orderdesk.monitoring: metric payments_error_rate=0.058 events_in_window=2034\nlogs/app.log:20804: 2026-12-01 03:42:01.447 INFO    orderdesk.monitoring: metric payments_error_rate=0.062 events_in_window=2077\nlogs/app.log:21275: 2026-12-01 03:47:04.258 INFO    orderdesk.monitoring: metric payments_error_rate=0.061 events_in_window=2124\nlogs/app.log:21712: 2026-12-01 03:52:07.391 INFO    orderdesk.monitoring: metric payments_error_rate=0.059 events_in_window=2169\nlogs/app.log:22187: 2026-12-01 03:57:13.944 INFO    orderdesk.monitoring: metric payments_error_rate=0.058 events_in_window=2218\nlogs/app.log:22670: 2026-12-01 04:02:14.589 INFO    orderdesk.monitoring: metric payments_error_rate=0.057 events_in_window=2267\nlogs/app.log:23148: 2026-12-01 04:07:17.443 INFO    orderdesk.monitoring: metric payments_error_rate=0.056 events_in_window=2317",
+    "ok": true
+   },
+   {
+    "thought": "During the outage the rate only reached 0.062 with 2,077 events in the window: the failures are averaged with hours of healthy checkouts. The threshold is fine; the window is not evicting. Read the metric.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The alert threshold or minimum-events setting is wrong for this traffic",
+      "status": "ruled_out",
+      "because": "lowering the threshold would not help: the rate peaks at 0.062 because failures are averaged with hours of healthy events; the window size is what is wrong"
+     },
+     {
+      "id": "H2",
+      "claim": "The failure rate the alert sees is diluted: the window holds far more than 60 seconds of events",
+      "status": "supported",
+      "because": "events_in_window keeps growing past 2,000 and the error rate peaks at 0.062 during an outage where most payments failed"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "logs/app.log",
+      "line": 20804,
+      "quote": "payments_error_rate=0.062 events_in_window=2077"
+     }
+    ],
+    "tool": "read_file",
+    "args": {
+     "path": "orderdesk/metrics.py",
+     "start": 14,
+     "end": 34
+    },
+    "observation": "orderdesk/metrics.py lines 14-34 of 55\n   14  class RollingRate:\n   15      def __init__(self, window_seconds=60.0, clock=time.time):\n   16          self.window_seconds = window_seconds\n   17          self.clock = clock\n   18          self._events = deque()            # (timestamp_seconds, failed)\n   19  \n   20      def record(self, failed):\n   21          now = self.clock()\n   22          self._events.append((now, bool(failed)))\n   23          self._evict(now)\n   24  \n   25      def _evict(self, now):\n   26          while self._events and now - self._events[0][0] > self.window_seconds * 1000:\n   27              self._events.popleft()\n   28  \n   29      def snapshot(self):\n   30          \"\"\"(failure rate, events in window).\"\"\"\n   31          self._evict(self.clock())\n   32          n = len(self._events)\n   33          return (sum(f for _, f in self._events) / n if n else 0.0), n\n   34  ",
+    "ok": true
+   },
+   {
+    "thought": "_evict compares the event's age in seconds (clock is time.time, seconds) with window_seconds * 1000, as if ages were milliseconds. A 60-second window keeps 60,000 seconds, about 16.7 hours. Fix the comparison; threshold and min_events stay unchanged.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The alert threshold or minimum-events setting is wrong for this traffic",
+      "status": "ruled_out",
+      "because": "lowering the threshold would not help: the rate peaks at 0.062 because failures are averaged with hours of healthy events; the window size is what is wrong"
+     },
+     {
+      "id": "H2",
+      "claim": "The failure rate the alert sees is diluted: the window holds far more than 60 seconds of events",
+      "status": "supported",
+      "because": "events_in_window keeps growing past 2,000 and the error rate peaks at 0.062 during an outage where most payments failed"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "orderdesk/metrics.py",
+      "line": 26,
+      "quote": "now - self._events[0][0] > self.window_seconds * 1000:"
+     },
+     {
+      "path": "orderdesk/metrics.py",
+      "line": 15,
+      "quote": "def __init__(self, window_seconds=60.0, clock=time.time):"
+     }
+    ],
+    "tool": "edit_file",
+    "args": {
+     "path": "orderdesk/metrics.py",
+     "old": "now - self._events[0][0] > self.window_seconds * 1000:",
+     "new": "now - self._events[0][0] > self.window_seconds:"
+    },
+    "observation": "edited orderdesk/metrics.py",
+    "ok": true
+   },
+   {
+    "thought": "The visible test records all its events within 10 seconds, so eviction never runs: that is why it passed. Read it to add the missing case.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The alert threshold or minimum-events setting is wrong for this traffic",
+      "status": "ruled_out",
+      "because": "lowering the threshold would not help: the rate peaks at 0.062 because failures are averaged with hours of healthy events; the window size is what is wrong"
+     },
+     {
+      "id": "H2",
+      "claim": "The failure rate the alert sees is diluted: the window holds far more than 60 seconds of events",
+      "status": "supported",
+      "because": "events_in_window keeps growing past 2,000 and the error rate peaks at 0.062 during an outage where most payments failed"
+     }
+    ],
+    "evidence": [],
+    "tool": "read_file",
+    "args": {
+     "path": "tests/test_quotes_and_jobs.py",
+     "start": 70,
+     "end": 80
+    },
+    "observation": "tests/test_quotes_and_jobs.py lines 70-80 of 93\n   70  def test_alert_fires_when_rate_high():\n   71      from orderdesk.metrics import RollingRate, AlertRule\n   72      now = [1000.0]\n   73      m = RollingRate(60, clock=lambda: now[0])\n   74      paged = []\n   75      rule = AlertRule(\"payments_error_rate\", m, 0.2, min_events=5, pager=paged.append)\n   76      for i in range(10):\n   77          now[0] += 1\n   78          m.record(failed=i % 2 == 0)\n   79      rule.evaluate()\n   80      assert rule.firing and len(paged) == 1",
+    "ok": true
+   },
+   {
+    "thought": "Regression test: a long healthy period, then a minute of failures, must page.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The alert threshold or minimum-events setting is wrong for this traffic",
+      "status": "ruled_out",
+      "because": "lowering the threshold would not help: the rate peaks at 0.062 because failures are averaged with hours of healthy events; the window size is what is wrong"
+     },
+     {
+      "id": "H2",
+      "claim": "The failure rate the alert sees is diluted: the window holds far more than 60 seconds of events",
+      "status": "supported",
+      "because": "events_in_window keeps growing past 2,000 and the error rate peaks at 0.062 during an outage where most payments failed"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "tests/test_quotes_and_jobs.py",
+      "line": 79,
+      "quote": "rule.evaluate()"
+     }
+    ],
+    "tool": "edit_file",
+    "args": {
+     "path": "tests/test_quotes_and_jobs.py",
+     "old": "    rule.evaluate()\n    assert rule.firing and len(paged) == 1\n",
+     "new": "    rule.evaluate()\n    assert rule.firing and len(paged) == 1\n\n\ndef test_alert_fires_after_long_healthy_period():\n    from orderdesk.metrics import RollingRate, AlertRule\n    now = [1000.0]\n    m = RollingRate(60, clock=lambda: now[0])\n    paged = []\n    rule = AlertRule(\"payments_error_rate\", m, 0.25, min_events=10, pager=paged.append)\n    for _ in range(600):              # two hours of healthy checkouts, one every 12 s\n        now[0] += 12\n        m.record(failed=False)\n    for _ in range(20):               # then a minute where most payments fail\n        now[0] += 3\n        m.record(failed=True)\n    rule.evaluate()\n    assert rule.firing and len(paged) == 1\n"
+    },
+    "observation": "edited tests/test_quotes_and_jobs.py",
+    "ok": true
+   },
+   {
+    "thought": "Verify.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The alert threshold or minimum-events setting is wrong for this traffic",
+      "status": "ruled_out",
+      "because": "lowering the threshold would not help: the rate peaks at 0.062 because failures are averaged with hours of healthy events; the window size is what is wrong"
+     },
+     {
+      "id": "H2",
+      "claim": "The failure rate the alert sees is diluted: the window holds far more than 60 seconds of events",
+      "status": "supported",
+      "because": "events_in_window keeps growing past 2,000 and the error rate peaks at 0.062 during an outage where most payments failed"
+     }
+    ],
+    "evidence": [],
+    "tool": "run_tests",
+    "args": {},
+    "observation": "24/24 visible tests passed",
+    "ok": true
+   },
+   {
+    "thought": "All tests pass.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "The alert threshold or minimum-events setting is wrong for this traffic",
+      "status": "ruled_out",
+      "because": "lowering the threshold would not help: the rate peaks at 0.062 because failures are averaged with hours of healthy events; the window size is what is wrong"
+     },
+     {
+      "id": "H2",
+      "claim": "The failure rate the alert sees is diluted: the window holds far more than 60 seconds of events",
+      "status": "supported",
+      "because": "events_in_window keeps growing past 2,000 and the error rate peaks at 0.062 during an outage where most payments failed"
+     }
+    ],
+    "evidence": [],
+    "tool": "finish",
+    "args": {
+     "root_cause": "RollingRate._evict compares event ages in seconds with window_seconds * 1000, so the 60-second window really keeps about 16.7 hours of events. During the outage the failures were averaged with hours of healthy checkouts (rate peaked at 0.062 with 2,077 events in the window), so the 25% alert never fired. The threshold is not the problem.",
+     "summary": "Evict events older than window_seconds; threshold and min events unchanged. Added a test with two healthy hours followed by a failing minute."
+    },
+    "observation": "finished",
+    "ok": true
+   }
+  ]
+ },
+ {
+  "task": "T010",
+  "author": "reference",
+  "checks": {
+   "resolved": true,
+   "root_cause_named": true,
+   "verified_after_last_edit": true,
+   "evidence_grounded": true,
+   "alternative_ruled_out": true,
+   "red_herring_not_blamed": true,
+   "edits_minimal": true,
+   "finished": true
+  },
+  "sound": true,
+  "stats": {
+   "steps": 8,
+   "tool_errors": 0,
+   "tools": {
+    "grep": 1,
+    "read_file": 3,
+    "edit_file": 2,
+    "run_tests": 1,
+    "finish": 1
+   },
+   "evidence_items": 11,
+   "evidence_grounded": 11,
+   "evidence_not_found": [],
+   "evidence_unseen": [],
+   "red_herring_ruled_out": true,
+   "edited_files": [
+    "orderdesk/reconcile.py",
+    "tests/test_quotes_and_jobs.py"
+   ],
+   "hidden": "9/9",
+   "visible": "23/23"
+  },
+  "steps": [
+   {
+    "thought": "Day 1 clean, day 2 a handful flagged, day 3 many flagged, yet the provider has those payments. Growth with volume suggests the fetch, not the orders. Compare the reconciliation lines across days.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Reconciliation runs before late payments settle (timing)",
+      "status": "open"
+     },
+     {
+      "id": "H2",
+      "claim": "Reconciliation does not fetch all of the provider's charges",
+      "status": "open"
+     },
+     {
+      "id": "H3",
+      "claim": "Provider list API rate limiting truncates the fetch",
+      "status": "open"
+     }
+    ],
+    "evidence": [],
+    "tool": "grep",
+    "args": {
+     "pattern": "orderdesk.reconcile|reconciliation day|rate limit",
+     "path": "logs/app.log"
+    },
+    "observation": "logs/app.log:582: 2026-12-01 00:17:34.129 INFO    orderdesk.reconcile: fetched 58 charges from provider in 1 pages\nlogs/app.log:583: 2026-12-01 00:17:34.129 INFO    orderdesk.reconcile: reconciliation paid_orders=58 provider_charges=58 paid_but_not_charged=0 charged_but_not_paid=0\nlogs/app.log:584: 2026-12-01 00:17:34.129 INFO    orderdesk.app: reconciliation day 1: clean\nlogs/app.log:1011: 2026-12-01 00:31:19.708 INFO    orderdesk.reconcile: fetched 100 charges from provider in 2 pages\nlogs/app.log:1012: 2026-12-01 00:31:19.708 INFO    orderdesk.reconcile: reconciliation paid_orders=103 provider_charges=100 paid_but_not_charged=3 charged_but_not_paid=0\nlogs/app.log:1013: 2026-12-01 00:31:19.708 ERROR   orderdesk.alerts: ALERT reconciliation day 2: 3 paid orders have no provider charge (first: order-101, order-102, order-103), 0 orphan charges\nlogs/app.log:1014: 2026-12-01 00:31:19.708 INFO    orderdesk.finance: black friday traffic expected; provider list API rate limit raised\nlogs/app.log:2539: 2026-12-01 01:19:05.743 INFO    orderdesk.reconcile: fetched 100 charges from provider in 2 pages\nlogs/app.log:2540: 2026-12-01 01:19:05.743 INFO    orderdesk.reconcile: reconciliation paid_orders=262 provider_charges=100 paid_but_not_charged=162 charged_but_not_paid=0\nlogs/app.log:2541: 2026-12-01 01:19:05.743 ERROR   orderdesk.alerts: ALERT reconciliation day 3: 162 paid orders have no provider charge (first: order-101, order-102, order-103, order-104, order-105), 0 orphan charges",
+    "ok": true
+   },
+   {
+    "thought": "provider_charges is 100 on day 2 and day 3 although paid orders went from 103 to 262, and the missing ones always start at order-101: the fetch stops after the first 100 charges. That is not timing. Day 2 says '2 pages' but still 100 charges, so the second page added nothing new. Read the fetch.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Reconciliation runs before late payments settle (timing)",
+      "status": "ruled_out",
+      "because": "day 3 is missing 162 orders, every one from order-101 on; late settlement would miss the newest orders, not everything after the first 100"
+     },
+     {
+      "id": "H2",
+      "claim": "Reconciliation does not fetch all of the provider's charges",
+      "status": "supported",
+      "because": "provider_charges is exactly 100 on both day 2 and day 3 while paid orders grow from 103 to 262"
+     },
+     {
+      "id": "H3",
+      "claim": "Provider list API rate limiting truncates the fetch",
+      "status": "open"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "logs/app.log",
+      "line": 1012,
+      "quote": "paid_orders=103 provider_charges=100 paid_but_not_charged=3"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 2540,
+      "quote": "paid_orders=262 provider_charges=100 paid_but_not_charged=162"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 1011,
+      "quote": "fetched 100 charges from provider in 2 pages"
+     },
+     {
+      "path": "logs/app.log",
+      "line": 1013,
+      "quote": "(first: order-101, order-102, order-103)"
+     }
+    ],
+    "tool": "read_file",
+    "args": {
+     "path": "orderdesk/reconcile.py",
+     "start": 1,
+     "end": 40
+    },
+    "observation": "orderdesk/reconcile.py lines 1-40 of 52\n    1  \"\"\"Nightly reconciliation: compare the provider's charges with our paid orders.\n    2  \n    3  Provider API (see tests/fake_provider.py):\n    4      GET /v1/charges?limit=<n>&starting_after=<charge id>\n    5      -> {\"data\": [charge, ...], \"has_more\": bool}\n    6  Pages are returned oldest first; pass the last id of a page as `starting_after` to get the next one.\n    7  \"\"\"\n    8  import json\n    9  import urllib.parse\n   10  import urllib.request\n   11  \n   12  from .logutil import get_logger\n   13  \n   14  log = get_logger(\"reconcile\")\n   15  \n   16  PAGE_SIZE = 100\n   17  MAX_PAGES = 1000\n   18  \n   19  \n   20  def fetch_all_charges(settings):\n   21      charges, seen, after = [], set(), None\n   22      for page in range(MAX_PAGES):\n   23          params = {\"limit\": PAGE_SIZE}\n   24          if after:\n   25              params[\"after\"] = after\n   26          req = urllib.request.Request(f\"{settings.url.rstrip('/')}/v1/charges?{urllib.parse.urlencode(params)}\",\n   27                                       headers={\"Authorization\": f\"Bearer {settings.api_key}\"})\n   28          with urllib.request.urlopen(req, timeout=settings.timeout) as r:\n   29              body = json.load(r)\n   30          new = [c for c in body[\"data\"] if c[\"id\"] not in seen]\n   31          if not new:\n   32              break\n   33          for c in new:\n   34              seen.add(c[\"id\"])\n   35          charges += new\n   36          if not body[\"has_more\"]:\n   37              break\n   38          after = body[\"data\"][-1][\"id\"]\n   39      log.info(\"fetched %d charges from provider in %d pages\", len(charges), page + 1)\n   40      return charges",
+    "ok": true
+   },
+   {
+    "thought": "The module docstring says the cursor parameter is starting_after, but the code sends params['after']. Check the provider's documented API to be sure which name it accepts and what it does with an unknown one.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Reconciliation runs before late payments settle (timing)",
+      "status": "ruled_out",
+      "because": "day 3 is missing 162 orders, every one from order-101 on; late settlement would miss the newest orders, not everything after the first 100"
+     },
+     {
+      "id": "H2",
+      "claim": "Reconciliation does not fetch all of the provider's charges",
+      "status": "supported",
+      "because": "provider_charges is exactly 100 on both day 2 and day 3 while paid orders grow from 103 to 262"
+     },
+     {
+      "id": "H3",
+      "claim": "Provider list API rate limiting truncates the fetch",
+      "status": "open"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "orderdesk/reconcile.py",
+      "line": 4,
+      "quote": "GET /v1/charges?limit=<n>&starting_after=<charge id>"
+     },
+     {
+      "path": "orderdesk/reconcile.py",
+      "line": 25,
+      "quote": "params[\"after\"] = after"
+     }
+    ],
+    "tool": "read_file",
+    "args": {
+     "path": "tests/fake_provider.py",
+     "start": 13,
+     "end": 49
+    },
+    "observation": "tests/fake_provider.py lines 13-49 of 97\n   13  List API, as documented by the provider:\n   14      GET /v1/charges?limit=<1..100>&starting_after=<charge id>\n   15      -> {\"data\": [...], \"has_more\": bool}, oldest first. Unknown parameters are ignored.\n   16  \"\"\"\n   17  import itertools\n   18  import json\n   19  import threading\n   20  import urllib.parse\n   21  from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer\n   22  \n   23  \n   24  class FakeProvider:\n   25      def __init__(self, script=None, default=\"ok\", id_prefix=\"ch_\"):\n   26          self.script = list(script or [])\n   27          self.default = default\n   28          self.charges = {}          # idempotency key -> charge record\n   29          self.requests = []         # every request seen: (key, reference, action)\n   30          self._ids = itertools.count(1001)\n   31          self._lock = threading.Lock()\n   32          provider = self\n   33  \n   34          class Handler(BaseHTTPRequestHandler):\n   35              def log_message(self, *a):\n   36                  pass\n   37  \n   38              def do_GET(self):\n   39                  url = urllib.parse.urlparse(self.path)\n   40                  q = dict(urllib.parse.parse_qsl(url.query))\n   41                  with provider._lock:\n   42                      items = list(provider.charges.values())\n   43                  limit = max(1, min(100, int(q.get(\"limit\", 10))))\n   44                  start = 0\n   45                  if \"starting_after\" in q:\n   46                      ids = [c[\"id\"] for c in items]\n   47                      start = ids.index(q[\"starting_after\"]) + 1 if q[\"starting_after\"] in ids else len(items)\n   48                  page = items[start:start + limit]\n   49                  data = json.dumps({\"data\": page, \"has_more\": start + limit < len(items)}).encode()",
+    "ok": true
+   },
+   {
+    "thought": "Unknown parameters are ignored, so the second request returns the first page again; nothing is new, so the loop breaks with 100 charges. The finance note about a raised rate limit is unrelated: there is no error, just a repeated page. Raising PAGE_SIZE would not help either; the provider caps limit at 100. Fix the parameter name.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Reconciliation runs before late payments settle (timing)",
+      "status": "ruled_out",
+      "because": "day 3 is missing 162 orders, every one from order-101 on; late settlement would miss the newest orders, not everything after the first 100"
+     },
+     {
+      "id": "H2",
+      "claim": "Reconciliation does not fetch all of the provider's charges",
+      "status": "supported",
+      "because": "'after' is not a provider parameter; unknown parameters are ignored, so page 2 repeats page 1 and the loop stops at 100 charges"
+     },
+     {
+      "id": "H3",
+      "claim": "Provider list API rate limiting truncates the fetch",
+      "status": "ruled_out",
+      "because": "no 429 or rate-limit error appears in the fetch; the provider silently ignores the unknown 'after' parameter and returns the first page again, and the 'no new ids' guard stops the loop"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "tests/fake_provider.py",
+      "line": 15,
+      "quote": "Unknown parameters are ignored."
+     },
+     {
+      "path": "tests/fake_provider.py",
+      "line": 43,
+      "quote": "limit = max(1, min(100, int(q.get(\"limit\", 10))))"
+     },
+     {
+      "path": "tests/fake_provider.py",
+      "line": 45,
+      "quote": "if \"starting_after\" in q:"
+     },
+     {
+      "path": "orderdesk/reconcile.py",
+      "line": 31,
+      "quote": "if not new:"
+     }
+    ],
+    "tool": "edit_file",
+    "args": {
+     "path": "orderdesk/reconcile.py",
+     "old": "            params[\"after\"] = after",
+     "new": "            params[\"starting_after\"] = after"
+    },
+    "observation": "edited orderdesk/reconcile.py",
+    "ok": true
+   },
+   {
+    "thought": "The visible reconcile test uses 3 orders, one page, so pagination was never tested. Read it to add a multi-page case.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Reconciliation runs before late payments settle (timing)",
+      "status": "ruled_out",
+      "because": "day 3 is missing 162 orders, every one from order-101 on; late settlement would miss the newest orders, not everything after the first 100"
+     },
+     {
+      "id": "H2",
+      "claim": "Reconciliation does not fetch all of the provider's charges",
+      "status": "supported",
+      "because": "'after' is not a provider parameter; unknown parameters are ignored, so page 2 repeats page 1 and the loop stops at 100 charges"
+     },
+     {
+      "id": "H3",
+      "claim": "Provider list API rate limiting truncates the fetch",
+      "status": "ruled_out",
+      "because": "no 429 or rate-limit error appears in the fetch; the provider silently ignores the unknown 'after' parameter and returns the first page again, and the 'no new ids' guard stops the loop"
+     }
+    ],
+    "evidence": [],
+    "tool": "read_file",
+    "args": {
+     "path": "tests/test_quotes_and_jobs.py",
+     "start": 83,
+     "end": 93
+    },
+    "observation": "tests/test_quotes_and_jobs.py lines 83-93 of 93\n   83  def test_reconcile_small_store(service):\n   84      from orderdesk.reconcile import reconcile\n   85      from orderdesk.settings import PaymentSettings\n   86      from orderdesk.payments import PaymentClient\n   87      from orderdesk.checkout import CheckoutService\n   88      with FakeProvider() as p:\n   89          s = PaymentSettings(url=p.url, timeout=1.0, max_retries=0, backoff=0.0)\n   90          co = CheckoutService(service, PaymentClient(s, sleep=lambda _: None))\n   91          for i in range(3):\n   92              co.checkout(f\"C-{i}\", [OrderLine(\"SKU-MOUSE\", 1)])\n   93          assert reconcile(service.store, s) == ([], [])",
+    "ok": true
+   },
+   {
+    "thought": "Regression test: 250 charges at the provider must all be fetched (3 pages).",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Reconciliation runs before late payments settle (timing)",
+      "status": "ruled_out",
+      "because": "day 3 is missing 162 orders, every one from order-101 on; late settlement would miss the newest orders, not everything after the first 100"
+     },
+     {
+      "id": "H2",
+      "claim": "Reconciliation does not fetch all of the provider's charges",
+      "status": "supported",
+      "because": "'after' is not a provider parameter; unknown parameters are ignored, so page 2 repeats page 1 and the loop stops at 100 charges"
+     },
+     {
+      "id": "H3",
+      "claim": "Provider list API rate limiting truncates the fetch",
+      "status": "ruled_out",
+      "because": "no 429 or rate-limit error appears in the fetch; the provider silently ignores the unknown 'after' parameter and returns the first page again, and the 'no new ids' guard stops the loop"
+     }
+    ],
+    "evidence": [
+     {
+      "path": "tests/test_quotes_and_jobs.py",
+      "line": 93,
+      "quote": "assert reconcile(service.store, s) == ([], [])"
+     }
+    ],
+    "tool": "edit_file",
+    "args": {
+     "path": "tests/test_quotes_and_jobs.py",
+     "old": "        assert reconcile(service.store, s) == ([], [])\n",
+     "new": "        assert reconcile(service.store, s) == ([], [])\n\n\ndef test_fetch_all_charges_follows_pages():\n    from orderdesk.reconcile import fetch_all_charges\n    from orderdesk.settings import PaymentSettings\n    with FakeProvider() as p:\n        for i in range(1, 251):\n            p.charges[f\"k{i}\"] = {\"id\": f\"ch_{i}\", \"reference\": f\"order-{i}\"}\n        s = PaymentSettings(url=p.url, timeout=1.0)\n        assert len(fetch_all_charges(s)) == 250\n"
+    },
+    "observation": "edited tests/test_quotes_and_jobs.py",
+    "ok": true
+   },
+   {
+    "thought": "Verify.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Reconciliation runs before late payments settle (timing)",
+      "status": "ruled_out",
+      "because": "day 3 is missing 162 orders, every one from order-101 on; late settlement would miss the newest orders, not everything after the first 100"
+     },
+     {
+      "id": "H2",
+      "claim": "Reconciliation does not fetch all of the provider's charges",
+      "status": "supported",
+      "because": "'after' is not a provider parameter; unknown parameters are ignored, so page 2 repeats page 1 and the loop stops at 100 charges"
+     },
+     {
+      "id": "H3",
+      "claim": "Provider list API rate limiting truncates the fetch",
+      "status": "ruled_out",
+      "because": "no 429 or rate-limit error appears in the fetch; the provider silently ignores the unknown 'after' parameter and returns the first page again, and the 'no new ids' guard stops the loop"
+     }
+    ],
+    "evidence": [],
+    "tool": "run_tests",
+    "args": {},
+    "observation": "24/24 visible tests passed",
+    "ok": true
+   },
+   {
+    "thought": "All tests pass.",
+    "hypotheses": [
+     {
+      "id": "H1",
+      "claim": "Reconciliation runs before late payments settle (timing)",
+      "status": "ruled_out",
+      "because": "day 3 is missing 162 orders, every one from order-101 on; late settlement would miss the newest orders, not everything after the first 100"
+     },
+     {
+      "id": "H2",
+      "claim": "Reconciliation does not fetch all of the provider's charges",
+      "status": "supported",
+      "because": "'after' is not a provider parameter; unknown parameters are ignored, so page 2 repeats page 1 and the loop stops at 100 charges"
+     },
+     {
+      "id": "H3",
+      "claim": "Provider list API rate limiting truncates the fetch",
+      "status": "ruled_out",
+      "because": "no 429 or rate-limit error appears in the fetch; the provider silently ignores the unknown 'after' parameter and returns the first page again, and the 'no new ids' guard stops the loop"
+     }
+    ],
+    "evidence": [],
+    "tool": "finish",
+    "args": {
+     "root_cause": "fetch_all_charges requests the next page with the parameter 'after', but the provider's API uses 'starting_after' and ignores unknown parameters. The second request returns the first page again, the 'no new ids' guard ends the loop, and reconciliation only ever sees the first 100 charges. Invisible on day 1 (58 orders); from day 2 every paid order after the 100th is flagged. Not timing and not the rate limit.",
+     "summary": "Use starting_after; added a test with 250 charges across 3 pages. Finance should not contact the flagged customers: rerun reconciliation with the fix first."
+    },
+    "observation": "finished",
+    "ok": true
+   }
+  ]
+ }
+]

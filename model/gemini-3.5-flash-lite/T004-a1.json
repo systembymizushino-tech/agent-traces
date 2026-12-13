@@ -1,0 +1,713 @@
+{
+ "task": "T004",
+ "author": "gemini-3.5-flash-lite",
+ "temperature": 0.7,
+ "invalid_replies": 0,
+ "stuck": false,
+ "hit_step_limit": false,
+ "steps": [
+  {
+   "thought": "Let's start by listing files in the repository to locate the logs and source code modules.",
+   "hypotheses": [
+    {
+     "id": "h1",
+     "claim": "Orders were charged twice because retries generated new idempotency keys instead of reusing the same one.",
+     "status": "open"
+    }
+   ],
+   "evidence": [],
+   "tool": "list_files",
+   "args": {
+    "path": "."
+   },
+   "raw_args": {
+    "path": ".",
+    "start": 0,
+    "end": 0,
+    "pattern": "",
+    "old": "",
+    "new": "",
+    "root_cause": "",
+    "summary": ""
+   }
+  },
+  {
+   "thought": "Let's grep for idempotency key or payments in orderdesk to see how payment requests and idempotency keys are handled.",
+   "hypotheses": [
+    {
+     "id": "h1",
+     "claim": "Orders were charged twice because retries generated new idempotency keys instead of reusing the same one.",
+     "status": "open"
+    }
+   ],
+   "evidence": [],
+   "tool": "grep",
+   "args": {
+    "path": "orderdesk",
+    "pattern": "idempotency"
+   },
+   "raw_args": {
+    "path": "orderdesk",
+    "start": 0,
+    "end": 0,
+    "pattern": "idempotency",
+    "old": "",
+    "new": "",
+    "root_cause": "",
+    "summary": ""
+   }
+  },
+  {
+   "thought": "Let's read orderdesk/jobs.py and orderdesk/checkout.py to understand how payment recovery jobs and checkout perform charges.",
+   "hypotheses": [
+    {
+     "id": "h1",
+     "claim": "Orders were charged twice because retries generated new idempotency keys instead of reusing the same one.",
+     "status": "open"
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/checkout.py",
+     "line": 23,
+     "quote": "idempotency_key=f\"order-{order.order_id}\""
+    },
+    {
+     "path": "orderdesk/jobs.py",
+     "line": 33,
+     "quote": "idempotency_key=f\"order-{order.order_id}-recovery-{n}\""
+    },
+    {
+     "path": "orderdesk/payments.py",
+     "line": 48,
+     "quote": "key = idempotency_key or str(uuid.uuid4())"
+    }
+   ],
+   "tool": "read_file",
+   "args": {
+    "path": "orderdesk/jobs.py",
+    "start": 1,
+    "end": 80
+   },
+   "raw_args": {
+    "path": "orderdesk/jobs.py",
+    "start": 1,
+    "end": 80,
+    "pattern": "",
+    "old": "",
+    "new": "",
+    "root_cause": "",
+    "summary": ""
+   }
+  },
+  {
+   "thought": "Let's read orderdesk/checkout.py as well to see how checkout handles payments and idempotency keys.",
+   "hypotheses": [
+    {
+     "id": "h1",
+     "claim": "Orders were charged twice because retries in PaymentRecoveryJob generated new idempotency keys (e.g. order-{id}-recovery-{n}) instead of reusing the initial checkout idempotency key or a single per-order idempotency key.",
+     "status": "supported",
+     "because": "orderdesk/jobs.py line 33 uses `idempotency_key=f\"order-{order.order_id}-recovery-{n}\"` which changes on each retry attempt, defeating idempotency."
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/jobs.py",
+     "line": 33,
+     "quote": "idempotency_key=f\"order-{order.order_id}-recovery-{n}\""
+    }
+   ],
+   "tool": "read_file",
+   "args": {
+    "path": "orderdesk/checkout.py",
+    "start": 1,
+    "end": 80
+   },
+   "raw_args": {
+    "path": "orderdesk/checkout.py",
+    "start": 1,
+    "end": 80,
+    "pattern": "",
+    "old": "",
+    "new": "",
+    "root_cause": "",
+    "summary": ""
+   }
+  },
+  {
+   "thought": "Let's check tests to see what tests currently exist and run them.",
+   "hypotheses": [
+    {
+     "id": "h1",
+     "claim": "Orders were charged twice because retries in PaymentRecoveryJob generated new idempotency keys (e.g. order-{id}-recovery-{n}) instead of reusing the initial checkout idempotency key or a single per-order idempotency key.",
+     "status": "supported",
+     "because": "orderdesk/jobs.py line 33 uses `idempotency_key=f\"order-{order.order_id}-recovery-{n}\"` which changes on each retry attempt, defeating idempotency."
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/jobs.py",
+     "line": 33,
+     "quote": "idempotency_key=f\"order-{order.order_id}-recovery-{n}\""
+    },
+    {
+     "path": "orderdesk/checkout.py",
+     "line": 23,
+     "quote": "idempotency_key=f\"order-{order.order_id}\""
+    }
+   ],
+   "tool": "run_tests",
+   "args": {},
+   "raw_args": {
+    "path": "",
+    "start": 0,
+    "end": 0,
+    "pattern": "",
+    "old": "",
+    "new": "",
+    "root_cause": "",
+    "summary": ""
+   }
+  },
+  {
+   "thought": "Let's check test files, specifically tests/test_payments.py or test_quotes_and_jobs.py, to see how payment recovery is tested and where we can add a regression test.",
+   "hypotheses": [
+    {
+     "id": "h1",
+     "claim": "Orders were charged twice because retries in PaymentRecoveryJob generated new idempotency keys (e.g. order-{id}-recovery-{n}) instead of reusing the initial checkout idempotency key or a single per-order idempotency key.",
+     "status": "supported",
+     "because": "orderdesk/jobs.py line 33 uses `idempotency_key=f\"order-{order.order_id}-recovery-{n}\"` which changes on each retry attempt, defeating idempotency."
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/jobs.py",
+     "line": 33,
+     "quote": "idempotency_key=f\"order-{order.order_id}-recovery-{n}\""
+    },
+    {
+     "path": "orderdesk/checkout.py",
+     "line": 23,
+     "quote": "idempotency_key=f\"order-{order.order_id}\""
+    }
+   ],
+   "tool": "read_file",
+   "args": {
+    "path": "tests/test_payments.py",
+    "start": 1,
+    "end": 80
+   },
+   "raw_args": {
+    "path": "tests/test_payments.py",
+    "start": 1,
+    "end": 80,
+    "pattern": "",
+    "old": "",
+    "new": "",
+    "root_cause": "",
+    "summary": ""
+   }
+  },
+  {
+   "thought": "Let's read lines 61-120 of tests/test_quotes_and_jobs.py or check another test file (like tests/test_visible.py).",
+   "hypotheses": [
+    {
+     "id": "h1",
+     "claim": "Orders were charged twice because retries in PaymentRecoveryJob generated new idempotency keys (e.g. order-{id}-recovery-{n}) instead of reusing the initial checkout idempotency key or a single per-order idempotency key.",
+     "status": "supported",
+     "because": "orderdesk/jobs.py line 33 uses `idempotency_key=f\"order-{order.order_id}-recovery-{n}\"` which changes on each retry attempt, defeating idempotency."
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/jobs.py",
+     "line": 33,
+     "quote": "idempotency_key=f\"order-{order.order_id}-recovery-{n}\""
+    },
+    {
+     "path": "orderdesk/checkout.py",
+     "line": 23,
+     "quote": "idempotency_key=f\"order-{order.order_id}\""
+    }
+   ],
+   "tool": "read_file",
+   "args": {
+    "path": "tests/test_visible.py",
+    "start": 1,
+    "end": 80
+   },
+   "raw_args": {
+    "path": "tests/test_visible.py",
+    "start": 1,
+    "end": 80,
+    "pattern": "",
+    "old": "",
+    "new": "",
+    "root_cause": "",
+    "summary": ""
+   }
+  },
+  {
+   "thought": "Let's read orderdesk/jobs.py around line 32-33 and check what idempotency key should be used. In checkout.py, `idempotency_key=f\"order-{order.order_id}\"` is used. In PaymentRecoveryJob (`orderdesk/jobs.py`), it was using `idempotency_key=f\"order-{order.order_id}-recovery-{n}\"`, which creates a new idempotency key on each recovery run attempt. If a payment request was received by the payment provider during an outage or network partition, but the response was lost or timed out on our side, the order remained `payment_pending`. When `PaymentRecoveryJob` ran later, it retried with a new idempotency key (`order-{order.order_id}-recovery-1`, then `-2`, etc.), causing the provider to treat them as distinct payment requests and charge the customer twice! To fix this, `PaymentRecoveryJob` must reuse the exact same idempotency key as checkout (`f\"order-{order.order_id}\"`). Let's edit orderdesk/jobs.py.",
+   "hypotheses": [
+    {
+     "id": "h1",
+     "claim": "Orders were charged twice because retries in PaymentRecoveryJob generated new idempotency keys (e.g. order-{id}-recovery-{n}) instead of reusing the initial checkout idempotency key or a single per-order idempotency key.",
+     "status": "supported",
+     "because": "orderdesk/jobs.py line 33 uses `idempotency_key=f\"order-{order.order_id}-recovery-{n}\"` which changes on each retry attempt, defeating idempotency."
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/jobs.py",
+     "line": 33,
+     "quote": "idempotency_key=f\"order-{order.order_id}-recovery-{n}\""
+    },
+    {
+     "path": "orderdesk/checkout.py",
+     "line": 23,
+     "quote": "idempotency_key=f\"order-{order.order_id}\""
+    }
+   ],
+   "tool": "edit_file",
+   "args": {
+    "path": "orderdesk/jobs.py",
+    "old": "              try:\n                  charge_id = self.payments.charge(order.total, reference=f\"order-{order.order_id}\",\n                                                   idempotency_key=f\"order-{order.order_id}-recovery-{n}\")",
+    "new": "              try:\n                  charge_id = self.payments.charge(order.total, reference=f\"order-{order.order_id}\",\n                                                   idempotency_key=f\"order-{order.order_id}\")"
+   },
+   "raw_args": {
+    "path": "orderdesk/jobs.py",
+    "start": 0,
+    "end": 0,
+    "pattern": "",
+    "old": "              try:\n                  charge_id = self.payments.charge(order.total, reference=f\"order-{order.order_id}\",\n                                                   idempotency_key=f\"order-{order.order_id}-recovery-{n}\")",
+    "new": "              try:\n                  charge_id = self.payments.charge(order.total, reference=f\"order-{order.order_id}\",\n                                                   idempotency_key=f\"order-{order.order_id}\")",
+    "root_cause": "",
+    "summary": ""
+   }
+  },
+  {
+   "thought": "Let's read orderdesk/jobs.py around lines 30-35 to get the exact lines for editing.",
+   "hypotheses": [
+    {
+     "id": "h1",
+     "claim": "Orders were charged twice because retries in PaymentRecoveryJob generated new idempotency keys (e.g. order-{id}-recovery-{n}) instead of reusing the initial checkout idempotency key or a single per-order idempotency key.",
+     "status": "supported",
+     "because": "orderdesk/jobs.py line 33 uses `idempotency_key=f\"order-{order.order_id}-recovery-{n}\"` which changes on each retry attempt, defeating idempotency."
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/jobs.py",
+     "line": 33,
+     "quote": "idempotency_key=f\"order-{order.order_id}-recovery-{n}\""
+    }
+   ],
+   "tool": "read_file",
+   "args": {
+    "path": "orderdesk/jobs.py",
+    "start": 25,
+    "end": 45
+   },
+   "raw_args": {
+    "path": "orderdesk/jobs.py",
+    "start": 25,
+    "end": 45,
+    "pattern": "",
+    "old": "",
+    "new": "",
+    "root_cause": "",
+    "summary": ""
+   }
+  },
+  {
+   "thought": "Now edit orderdesk/jobs.py to use `idempotency_key=f\"order-{order.order_id}\"` instead of `idempotency_key=f\"order-{order.order_id}-recovery-{n}\"`.",
+   "hypotheses": [
+    {
+     "id": "h1",
+     "claim": "Orders were charged twice because retries in PaymentRecoveryJob generated new idempotency keys (e.g. order-{id}-recovery-{n}) instead of reusing the initial checkout idempotency key or a single per-order idempotency key.",
+     "status": "supported",
+     "because": "orderdesk/jobs.py line 33 uses `idempotency_key=f\"order-{order.order_id}-recovery-{n}\"` which changes on each retry attempt, defeating idempotency."
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/jobs.py",
+     "line": 33,
+     "quote": "idempotency_key=f\"order-{order.order_id}-recovery-{n}\""
+    }
+   ],
+   "tool": "edit_file",
+   "args": {
+    "path": "orderdesk/jobs.py",
+    "old": "              try:\n                  charge_id = self.payments.charge(order.total, reference=f\"order-{order.order_id}\",\n                                                   idempotency_key=f\"order-{order.order_id}-recovery-{n}\")",
+    "new": "              try:\n                  charge_id = self.payments.charge(order.total, reference=f\"order-{order.order_id}\",\n                                                   idempotency_key=f\"order-{order.order_id}\")"
+   },
+   "raw_args": {
+    "path": "orderdesk/jobs.py",
+    "start": 31,
+    "end": 33,
+    "pattern": "",
+    "old": "              try:\n                  charge_id = self.payments.charge(order.total, reference=f\"order-{order.order_id}\",\n                                                   idempotency_key=f\"order-{order.order_id}-recovery-{n}\")",
+    "new": "              try:\n                  charge_id = self.payments.charge(order.total, reference=f\"order-{order.order_id}\",\n                                                   idempotency_key=f\"order-{order.order_id}\")",
+    "root_cause": "",
+    "summary": ""
+   }
+  },
+  {
+   "thought": "Let's read orderdesk/jobs.py lines 30 to 35 precisely to get exact whitespace/indentation for edit_file.",
+   "hypotheses": [
+    {
+     "id": "h1",
+     "claim": "Orders were charged twice because retries in PaymentRecoveryJob generated new idempotency keys (e.g. order-{id}-recovery-{n}) instead of reusing the initial checkout idempotency key or a single per-order idempotency key.",
+     "status": "supported",
+     "because": "orderdesk/jobs.py line 33 uses `idempotency_key=f\"order-{order.order_id}-recovery-{n}\"` which changes on each retry attempt, defeating idempotency."
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/jobs.py",
+     "line": 33,
+     "quote": "idempotency_key=f\"order-{order.order_id}-recovery-{n}\""
+    }
+   ],
+   "tool": "read_file",
+   "args": {
+    "path": "orderdesk/jobs.py",
+    "start": 30,
+    "end": 35
+   },
+   "raw_args": {
+    "path": "orderdesk/jobs.py",
+    "start": 30,
+    "end": 35,
+    "pattern": "",
+    "old": "",
+    "new": "",
+    "root_cause": "",
+    "summary": ""
+   }
+  },
+  {
+   "thought": "Let's use edit_file with the exact lines from orderdesk/jobs.py to fix the idempotency key on recovery attempts.",
+   "hypotheses": [
+    {
+     "id": "h1",
+     "claim": "Orders were charged twice because retries in PaymentRecoveryJob generated new idempotency keys (e.g. order-{id}-recovery-{n}) instead of reusing the initial checkout idempotency key or a single per-order idempotency key.",
+     "status": "supported",
+     "because": "orderdesk/jobs.py line 33 uses `idempotency_key=f\"order-{order.order_id}-recovery-{n}\"` which changes on each retry attempt, defeating idempotency."
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/jobs.py",
+     "line": 33,
+     "quote": "idempotency_key=f\"order-{order.order_id}-recovery-{n}\""
+    },
+    {
+     "path": "orderdesk/checkout.py",
+     "line": 23,
+     "quote": "idempotency_key=f\"order-{order.order_id}\""
+    }
+   ],
+   "tool": "edit_file",
+   "args": {
+    "path": "orderdesk/jobs.py",
+    "old": "                  charge_id = self.payments.charge(order.total, reference=f\"order-{order.order_id}\",\n                                                   idempotency_key=f\"order-{order.order_id}-recovery-{n}\")",
+    "new": "                  charge_id = self.payments.charge(order.total, reference=f\"order-{order.order_id}\",\n                                                   idempotency_key=f\"order-{order.order_id}\")"
+   },
+   "raw_args": {
+    "path": "orderdesk/jobs.py",
+    "start": 31,
+    "end": 33,
+    "pattern": "",
+    "old": "                  charge_id = self.payments.charge(order.total, reference=f\"order-{order.order_id}\",\n                                                   idempotency_key=f\"order-{order.order_id}-recovery-{n}\")",
+    "new": "                  charge_id = self.payments.charge(order.total, reference=f\"order-{order.order_id}\",\n                                                   idempotency_key=f\"order-{order.order_id}\")",
+    "root_cause": "",
+    "summary": ""
+   }
+  },
+  {
+   "thought": "Let's read orderdesk/jobs.py lines 32 to 34 and ensure we pass the exact lines including any quotes or newlines.",
+   "hypotheses": [
+    {
+     "id": "h1",
+     "claim": "Orders were charged twice because retries in PaymentRecoveryJob generated new idempotency keys (e.g. order-{id}-recovery-{n}) instead of reusing the initial checkout idempotency key or a single per-order idempotency key.",
+     "status": "supported",
+     "because": "orderdesk/jobs.py line 33 uses `idempotency_key=f\"order-{order.order_id}-recovery-{n}\"` which changes on each retry attempt, defeating idempotency."
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/jobs.py",
+     "line": 33,
+     "quote": "idempotency_key=f\"order-{order.order_id}-recovery-{n}\""
+    }
+   ],
+   "tool": "read_file",
+   "args": {
+    "path": "orderdesk/jobs.py",
+    "start": 32,
+    "end": 34
+   },
+   "raw_args": {
+    "path": "orderdesk/jobs.py",
+    "start": 32,
+    "end": 34,
+    "pattern": "",
+    "old": "",
+    "new": "",
+    "root_cause": "",
+    "summary": ""
+   }
+  },
+  {
+   "thought": "Let's edit orderdesk/jobs.py using just the exact line 33 to replace the idempotency key.",
+   "hypotheses": [
+    {
+     "id": "h1",
+     "claim": "Orders were charged twice because retries in PaymentRecoveryJob generated new idempotency keys (e.g. order-{id}-recovery-{n}) instead of reusing the initial checkout idempotency key or a single per-order idempotency key.",
+     "status": "supported",
+     "because": "orderdesk/jobs.py line 33 uses `idempotency_key=f\"order-{order.order_id}-recovery-{n}\"` which changes on each retry attempt, defeating idempotency."
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/jobs.py",
+     "line": 33,
+     "quote": "idempotency_key=f\"order-{order.order_id}-recovery-{n}\""
+    }
+   ],
+   "tool": "edit_file",
+   "args": {
+    "path": "orderdesk/jobs.py",
+    "old": "                                                   idempotency_key=f\"order-{order.order_id}-recovery-{n}\")",
+    "new": "                                                   idempotency_key=f\"order-{order.order_id}\")"
+   },
+   "raw_args": {
+    "path": "orderdesk/jobs.py",
+    "start": 33,
+    "end": 33,
+    "pattern": "",
+    "old": "                                                   idempotency_key=f\"order-{order.order_id}-recovery-{n}\")",
+    "new": "                                                   idempotency_key=f\"order-{order.order_id}\")",
+    "root_cause": "",
+    "summary": ""
+   }
+  },
+  {
+   "thought": "Let's read orderdesk/jobs.py lines 32 and 33 together as a single block to make sure edit_file matches correctly.",
+   "hypotheses": [
+    {
+     "id": "h1",
+     "claim": "Orders were charged twice because retries in PaymentRecoveryJob generated new idempotency keys (e.g. order-{id}-recovery-{n}) instead of reusing the initial checkout idempotency key or a single per-order idempotency key.",
+     "status": "supported",
+     "because": "orderdesk/jobs.py line 33 uses `idempotency_key=f\"order-{order.order_id}-recovery-{n}\"` which changes on each retry attempt, defeating idempotency."
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/jobs.py",
+     "line": 33,
+     "quote": "idempotency_key=f\"order-{order.order_id}-recovery-{n}\""
+    }
+   ],
+   "tool": "read_file",
+   "args": {
+    "path": "orderdesk/jobs.py",
+    "start": 32,
+    "end": 33
+   },
+   "raw_args": {
+    "path": "orderdesk/jobs.py",
+    "start": 32,
+    "end": 33,
+    "pattern": "",
+    "old": "",
+    "new": "",
+    "root_cause": "",
+    "summary": ""
+   }
+  },
+  {
+   "thought": "Let's edit orderdesk/jobs.py using the exact lines 32 and 33 to replace the idempotency key with order-{order.order_id}.",
+   "hypotheses": [
+    {
+     "id": "h1",
+     "claim": "Orders were charged twice because retries in PaymentRecoveryJob generated new idempotency keys (e.g. order-{id}-recovery-{n}) instead of reusing the initial checkout idempotency key or a single per-order idempotency key.",
+     "status": "supported",
+     "because": "orderdesk/jobs.py line 33 uses `idempotency_key=f\"order-{order.order_id}-recovery-{n}\"` which changes on each retry attempt, defeating idempotency."
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/jobs.py",
+     "line": 33,
+     "quote": "idempotency_key=f\"order-{order.order_id}-recovery-{n}\""
+    },
+    {
+     "path": "orderdesk/checkout.py",
+     "line": 23,
+     "quote": "idempotency_key=f\"order-{order.order_id}\""
+    }
+   ],
+   "tool": "edit_file",
+   "args": {
+    "path": "orderdesk/jobs.py",
+    "old": "                  charge_id = self.payments.charge(order.total, reference=f\"order-{order.order_id}\",\n                                                   idempotency_key=f\"order-{order.order_id}-recovery-{n}\")",
+    "new": "                  charge_id = self.payments.charge(order.total, reference=f\"order-{order.order_id}\",\n                                                   idempotency_key=f\"order-{order.order_id}\")"
+   },
+   "raw_args": {
+    "path": "orderdesk/jobs.py",
+    "start": 32,
+    "end": 33,
+    "pattern": "",
+    "old": "                  charge_id = self.payments.charge(order.total, reference=f\"order-{order.order_id}\",\n                                                   idempotency_key=f\"order-{order.order_id}-recovery-{n}\")",
+    "new": "                  charge_id = self.payments.charge(order.total, reference=f\"order-{order.order_id}\",\n                                                   idempotency_key=f\"order-{order.order_id}\")",
+    "root_cause": "",
+    "summary": ""
+   }
+  },
+  {
+   "thought": "Let's read orderdesk/jobs.py around lines 28 to 35 to see the exact bytes / text.",
+   "hypotheses": [
+    {
+     "id": "h1",
+     "claim": "Orders were charged twice because retries in PaymentRecoveryJob generated new idempotency keys (e.g. order-{id}-recovery-{n}) instead of reusing the initial checkout idempotency key or a single per-order idempotency key.",
+     "status": "supported",
+     "because": "orderdesk/jobs.py line 33 uses `idempotency_key=f\"order-{order.order_id}-recovery-{n}\"` which changes on each retry attempt, defeating idempotency."
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/jobs.py",
+     "line": 33,
+     "quote": "idempotency_key=f\"order-{order.order_id}-recovery-{n}\""
+    }
+   ],
+   "tool": "read_file",
+   "args": {
+    "path": "orderdesk/jobs.py",
+    "start": 28,
+    "end": 35
+   },
+   "raw_args": {
+    "path": "orderdesk/jobs.py",
+    "start": 28,
+    "end": 35,
+    "pattern": "",
+    "old": "",
+    "new": "",
+    "root_cause": "",
+    "summary": ""
+   }
+  },
+  {
+   "thought": "Let's edit orderdesk/jobs.py using single line replacement or smaller old string that matches line 33 precisely.",
+   "hypotheses": [
+    {
+     "id": "h1",
+     "claim": "Orders were charged twice because retries in PaymentRecoveryJob generated new idempotency keys (e.g. order-{id}-recovery-{n}) instead of reusing the initial checkout idempotency key or a single per-order idempotency key.",
+     "status": "supported",
+     "because": "orderdesk/jobs.py line 33 uses `idempotency_key=f\"order-{order.order_id}-recovery-{n}\"` which changes on each retry attempt, defeating idempotency."
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/jobs.py",
+     "line": 33,
+     "quote": "idempotency_key=f\"order-{order.order_id}-recovery-{n}\""
+    }
+   ],
+   "tool": "edit_file",
+   "args": {
+    "path": "orderdesk/jobs.py",
+    "old": "idempotency_key=f\"order-{order.order_id}-recovery-{n}\"",
+    "new": "idempotency_key=f\"order-{order.order_id}\""
+   },
+   "raw_args": {
+    "path": "orderdesk/jobs.py",
+    "start": 33,
+    "end": 33,
+    "pattern": "",
+    "old": "idempotency_key=f\"order-{order.order_id}-recovery-{n}\"",
+    "new": "idempotency_key=f\"order-{order.order_id}\"",
+    "root_cause": "",
+    "summary": ""
+   }
+  },
+  {
+   "thought": "The edit was successful. Now let's run the tests to ensure everything passes and our fix works correctly.",
+   "hypotheses": [
+    {
+     "id": "h1",
+     "claim": "Orders were charged twice because retries in PaymentRecoveryJob generated new idempotency keys (e.g. order-{id}-recovery-{n}) instead of reusing the initial checkout idempotency key or a single per-order idempotency key.",
+     "status": "supported",
+     "because": "orderdesk/jobs.py line 33 used `idempotency_key=f\"order-{order.order_id}-recovery-{n}\"` which changed on each retry attempt, defeating idempotency. Changing it to `idempotency_key=f\"order-{order.order_id}\"` reuses the same idempotency key across recovery attempts."
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/jobs.py",
+     "line": 33,
+     "quote": "idempotency_key=f\"order-{order.order_id}\""
+    },
+    {
+     "path": "orderdesk/checkout.py",
+     "line": 23,
+     "quote": "idempotency_key=f\"order-{order.order_id}\""
+    }
+   ],
+   "tool": "run_tests",
+   "args": {},
+   "raw_args": {
+    "path": "",
+    "start": 0,
+    "end": 0,
+    "pattern": "",
+    "old": "",
+    "new": "",
+    "root_cause": "",
+    "summary": ""
+   }
+  },
+  {
+   "thought": "All 23 visible tests passed successfully after updating PaymentRecoveryJob to reuse the same idempotency key as checkout (`order-{order.order_id}`). Now we call finish with the root cause and summary.",
+   "hypotheses": [
+    {
+     "id": "h1",
+     "claim": "Orders were charged twice because retries in PaymentRecoveryJob generated new idempotency keys (e.g. order-{id}-recovery-{n}) instead of reusing the initial checkout idempotency key or a single per-order idempotency key.",
+     "status": "supported",
+     "because": "orderdesk/jobs.py line 33 used `idempotency_key=f\"order-{order.order_id}-recovery-{n}\"` which changed on each retry attempt, defeating idempotency. Changing it to `idempotency_key=f\"order-{order.order_id}\"` reuses the same idempotency key across recovery attempts."
+    }
+   ],
+   "evidence": [
+    {
+     "path": "orderdesk/jobs.py",
+     "line": 33,
+     "quote": "idempotency_key=f\"order-{order.order_id}\""
+    },
+    {
+     "path": "orderdesk/checkout.py",
+     "line": 23,
+     "quote": "idempotency_key=f\"order-{order.order_id}\""
+    }
+   ],
+   "tool": "finish",
+   "args": {
+    "root_cause": "PaymentRecoveryJob was generating a new idempotency key on each retry attempt (`order-{order.order_id}-recovery-{n}`) instead of reusing the stable per-order idempotency key (`order-{order.order_id}` used during checkout). When network partitions caused timeouts after the payment provider had already processed a charge, subsequent recovery attempts were treated as new requests rather than idempotent retries, resulting in double-charging.",
+    "summary": "Updated `PaymentRecoveryJob` in `orderdesk/jobs.py` to reuse `order-{order.order_id}` as the idempotency key for charging pending orders. Verified all tests pass successfully."
+   },
+   "raw_args": {
+    "path": "",
+    "start": 0,
+    "end": 0,
+    "pattern": "",
+    "old": "",
+    "new": "",
+    "root_cause": "PaymentRecoveryJob was generating a new idempotency key on each retry attempt (`order-{order.order_id}-recovery-{n}`) instead of reusing the stable per-order idempotency key (`order-{order.order_id}` used during checkout). When network partitions caused timeouts after the payment provider had already processed a charge, subsequent recovery attempts were treated as new requests rather than idempotent retries, resulting in double-charging.",
+    "summary": "Updated `PaymentRecoveryJob` in `orderdesk/jobs.py` to reuse `order-{order.order_id}` as the idempotency key for charging pending orders. Verified all tests pass successfully."
+   }
+  }
+ ]
+}
