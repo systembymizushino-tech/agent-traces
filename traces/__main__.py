@@ -1,4 +1,5 @@
-"""python -m traces replay gold/T005.json [more.json ...]   check traces; prints one line per trace"""
+"""python -m traces replay gold/*.json [--out results.json]    check traces, one line per trace
+python -m traces render gold/*.json --out-dir rendered/      Markdown view of each trace"""
 import argparse
 import json
 import sys
@@ -29,10 +30,21 @@ def cmd_replay(a):
     sys.exit(0 if all(r["sound"] for r in results) else 1)
 
 
+def cmd_render(a):
+    from .render import render
+    out = Path(a.out_dir); out.mkdir(parents=True, exist_ok=True)
+    for f in a.files:
+        r = replay(json.loads(Path(f).read_text(encoding="utf-8")))
+        (out / (Path(f).stem + ".md")).write_text(render(r, Path(f).stem), encoding="utf-8")
+        print("wrote", out / (Path(f).stem + ".md"))
+
+
 def main():
     ap = argparse.ArgumentParser(prog="python -m traces")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("replay"); s.add_argument("files", nargs="+"); s.add_argument("--out"); s.set_defaults(f=cmd_replay)
+    s = sub.add_parser("render"); s.add_argument("files", nargs="+"); s.add_argument("--out-dir", required=True)
+    s.set_defaults(f=cmd_render)
     a = ap.parse_args(); a.f(a)
 
 

@@ -25,7 +25,8 @@ Every turn, reply with JSON:
 - hypotheses: your current list of hypotheses, each with id, claim, status (open / supported / ruled_out) and, when
   supported or ruled out, because (the evidence)
 - evidence: lines you have ALREADY been shown that support this step, each with path, line number and an exact quote
-- tool and args: the one tool call to make now
+- tool and args: the one tool call to make now. args always has every field; set the ones this tool does not use
+  to "" (text) or 0 (numbers). For edit_file, old must be copied exactly from the file, including indentation.
 
 Work like a careful engineer: find evidence in the logs and code before changing anything, consider more than one
 explanation and rule out the wrong ones with evidence, make the smallest correct fix in the orderdesk package, add a
@@ -53,7 +54,9 @@ SCHEMA = {
         "args": {"type": "OBJECT", "properties": {
             "path": {"type": "STRING"}, "start": {"type": "INTEGER"}, "end": {"type": "INTEGER"},
             "pattern": {"type": "STRING"}, "old": {"type": "STRING"}, "new": {"type": "STRING"},
-            "root_cause": {"type": "STRING"}, "summary": {"type": "STRING"}}},
+            "root_cause": {"type": "STRING"}, "summary": {"type": "STRING"}},
+            # every field is required so the model cannot silently drop one; unused fields are "" or 0
+            "required": ["path", "start", "end", "pattern", "old", "new", "root_cause", "summary"]},
     },
     "required": ["thought", "hypotheses", "evidence", "tool", "args"],
 }
@@ -109,20 +112,22 @@ def ask(key, model, contents, temperature):
 
 
 def clean_args(tool, args):
-    return {k: v for k, v in (args or {}).items() if k in ARG_FIELDS.get(tool, []) and v not in (None, "")}
+    return {k: v for k, v in (args or {}).items()
+            if k in ARG_FIELDS.get(tool, []) and v not in (None, "") and not (k in ("start", "end") and v == 0)}
 
 
 def run(task, key, model, temperature):
     ws = Workspace(task)
     prompt = INSTRUCTIONS.format(tools="\n".join(f"- {d}" for d in TOOLS.values()), task=ws.task_text())
     contents = [{"role": "user", "parts": [{"text": prompt}]}]
-    steps, invalid = [], 0
+    steps, invalid, fails, last_call, stuck = [], 0, 0, None, False
     try:
         for _ in range(MAX_STEPS):
             text = ask(key, model, contents, temperature)
             contents.append({"role": "model", "parts": [{"text": text}]})
             try:
                 step = json.loads(text)
+                step["raw_args"] = step.get("args")
                 step["args"] = clean_args(step.get("tool"), step.get("args"))
             except (json.JSONDecodeError, AttributeError):
                 invalid += 1
@@ -133,6 +138,13 @@ def run(task, key, model, temperature):
             except (ToolError, TypeError, ValueError) as e:
                 obs = f"ERROR: {e}"
             steps.append(step)
+            call = (step["tool"], json.dumps(step["args"], sort_keys=True))
+            fails = fails + 1 if obs.startswith("ERROR") and call == last_call else (1 if obs.startswith("ERROR") else 0)
+            last_call = call
+            if fails >= 3:
+                stuck = True
+                print(f"  {task}: same failing call 3 times in a row; stopping", flush=True)
+                break
             print(f"  {task} step {len(steps)}: {step['tool']} {json.dumps(step['args'])[:90]}", flush=True)
             if step["tool"] == "finish":
                 break
@@ -141,7 +153,7 @@ def run(task, key, model, temperature):
     finally:
         ws.close()
     return {"task": task, "author": model, "temperature": temperature, "invalid_replies": invalid,
-            "hit_step_limit": not steps or steps[-1]["tool"] != "finish", "steps": steps}
+            "stuck": stuck, "hit_step_limit": not stuck and (not steps or steps[-1]["tool"] != "finish"), "steps": steps}
 
 
 def main():
